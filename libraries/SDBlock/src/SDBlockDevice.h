@@ -23,9 +23,12 @@
  * accepted only while blockFree(); submitted blocks are then sent by later
  * step() calls and the stream is closed when streaming() is false.
  *
- * FAULT. In a stream, a busy longer than BUSY_TIMEOUT_US or a failed
- * transfer faults the device: every call then returns the fault until
- * begin() is called again.
+ * FAULT. In a stream, a busy that a step() finds still on
+ * STREAM_BUSY_TIMEOUT_US after it began, or a failed transfer, faults the
+ * device: every call then
+ * returns the fault until begin() is called again. A step that comes late
+ * (the caller did not call step() for a while) and finds the busy over is
+ * not a fault.
  *
  * Objects are the caller's, static; nothing is deleted through this class.
  */
@@ -52,8 +55,14 @@ public:
   static constexpr uint32_t BLOCK_SIZE = 512;
   // Default-speed SD bus limit (SPI mode and 4-bit mode at 3.3 V).
   static constexpr uint32_t MAX_CLOCK_HZ = 25000000;
-  // Longest card busy accepted.
+  // Longest card busy accepted by the waiting calls (made while not
+  // logging): the SD Physical Layer spec bounds a write busy at 250 ms for
+  // SDHC and 500 ms for SDXC after CMD12, and recommends hosts allow more
+  // than 500 ms. Also the SDMMC's hardware data timer.
   static constexpr uint32_t BUSY_TIMEOUT_US = 500000;
+  // Longest card busy accepted in a stream (in flight), as Betaflight's
+  // write timeout: a card that holds busy longer faults the stream.
+  static constexpr uint32_t STREAM_BUSY_TIMEOUT_US = 250000;
 
   // Card initialisation, then the clock set to at most
   // min(clock_hz, MAX_CLOCK_HZ) and the card's size read. Clears a fault.

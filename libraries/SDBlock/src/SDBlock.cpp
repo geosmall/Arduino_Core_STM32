@@ -264,13 +264,20 @@ SDBlockSPI::Result SDBlockSPI::pollBusy()
   if (!_card_busy) {
     return Result::Ok;
   }
-  const bool rdy = (xchg(0xFF) == 0xFF);
+  bool rdy = (xchg(0xFF) == 0xFF);
+  const uint32_t dt = micros() - _busy_t0;
+  if (!rdy && dt > STREAM_BUSY_TIMEOUT_US && !_spi_fault) {
+    // The first byte clocked after a pause shows the busy level the card
+    // drove before it (its data out changes on SCK edges): measured, one
+    // busy byte after any pause, then ready. A step that comes late would
+    // take that byte for a busy past the limit, so look once more.
+    rdy = (xchg(0xFF) == 0xFF);
+  }
   if (_spi_fault) {
     return setFault(Result::Timeout);
   }
-  const uint32_t dt = micros() - _busy_t0;
   if (!rdy) {
-    if (dt > BUSY_TIMEOUT_US) {
+    if (dt > STREAM_BUSY_TIMEOUT_US) {
       return setFault(Result::Timeout);
     }
     return Result::Busy;

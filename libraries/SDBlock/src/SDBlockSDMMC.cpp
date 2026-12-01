@@ -199,7 +199,8 @@ void SDBlockSDMMC::setClock(uint32_t max_hz, bool wide)
   // card's rate, and an underrun is reported (TXUNDERR).
   SDMMC1->CLKCR = (div << SDMMC_CLKCR_CLKDIV_Pos) | (wide ? SDMMC_CLKCR_WIDBUS_0 : 0u);
   _clock_hz = _kernel_hz / (2 * div);
-  // Data timeout: BUSY_TIMEOUT_US in card clocks.
+  // Data timeout: BUSY_TIMEOUT_US in card clocks, the outer bound (a stream
+  // faults first, at STREAM_BUSY_TIMEOUT_US, in advanceTimed()).
   SDMMC1->DTIMER = uint32_t(uint64_t(_clock_hz) * BUSY_TIMEOUT_US / 1000000u);
 }
 
@@ -465,6 +466,7 @@ void SDBlockSDMMC::startChunk(uint32_t lba, uint32_t n)
   _chunk_lba = lba;
   _chunk_n = n;
   _chunk_t0 = micros();
+  _phase_t0 = _chunk_t0;
   if (_pre_erase && n > 1) {
     startCommand(55, _rca, R_SHORT);
     _phase = Phase::App;
@@ -562,10 +564,23 @@ SDBlockDevice::Result SDBlockSDMMC::advance()
   return Result::Ok;
 }
 
-SDBlockDevice::Result SDBlockSDMMC::advanceTimed()
+// advance() with each phase timed from its own start. A step that finds the
+// phase over starts the next one and its time, however late the step comes;
+// only a step that finds the same phase still under way timeout_us after it
+// began is a timeout (the Status phase's CMD13 retries count as
+// one phase). Time the caller did not poll is thus never taken for card
+// busy, as in SDBlockSPI.
+SDBlockDevice::Result SDBlockSDMMC::advanceTimed(uint32_t timeout_us)
 {
+  const Phase before = _phase;
   const Result r = advance();
-  if (r == Result::Busy && micros() - _chunk_t0 > BUSY_TIMEOUT_US) {
+  if (r != Result::Busy) {
+    return r;
+  }
+  const uint32_t now = micros();
+  if (_phase != before) {
+    _phase_t0 = now;
+  } else if (now - _phase_t0 > timeout_us) {
     return fail(Result::Timeout);
   }
   return r;
@@ -586,7 +601,7 @@ SDBlockDevice::Result SDBlockSDMMC::writeBlocks(uint32_t lba, const uint8_t *src
     SCB_CleanDCache_by_Addr(reinterpret_cast<uint32_t *>(_buf), int32_t(k * BLOCK_SIZE));
     startChunk(lba, k);
     do {
-      r = advanceTimed();
+      r = advanceTimed(BUSY_TIMEOUT_US);
     } while (r == Result::Busy);
     if (r != Result::Ok) {
       return recover(r);
@@ -666,7 +681,7 @@ SDBlockDevice::Result SDBlockSDMMC::step()
     return r;
   }
   if (_phase != Phase::None) {
-    r = advanceTimed();
+    r = advanceTimed(STREAM_BUSY_TIMEOUT_US);
     if (r == Result::Busy) {
       return r;
     }

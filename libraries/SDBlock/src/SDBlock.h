@@ -25,7 +25,9 @@
  *      closed.
  * Chip select is held low from streamOpen() to the stop token. The caller
  * calls step() once per frame; the step's worst case is one piece plus one
- * byte. In a stream, a busy longer than BUSY_TIMEOUT_US or a rejected data
+ * byte (two after a step that comes past STREAM_BUSY_TIMEOUT_US: the first
+ * byte after a pause shows the busy level from before it). In a stream, a busy longer than STREAM_BUSY_TIMEOUT_US (a step that
+ * comes late and finds the card ready is not a fault) or a rejected data
  * response faults the device, and so does an SPI flag wait at its spin limit
  * in any call: every call then returns the fault until begin() is called
  * again. Errors of the waiting calls are returned without a fault.

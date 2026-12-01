@@ -18,7 +18,11 @@
  * and waits for none; a step is a register access or two, apart from the
  * block copies, which are the caller's, and the cache clean of one block in
  * submit(). busyMaxUs() is the longest chunk, from its first command to the
- * card ready (data transfer included).
+ * step that finds the card ready (data transfer included; time the caller
+ * did not call step() counts). Each phase is timed from its own start: a
+ * phase that a step() finds still under way STREAM_BUSY_TIMEOUT_US after it
+ * began faults the device (BUSY_TIMEOUT_US in the waiting calls); a step that comes late and finds the phase over does
+ * not (the SDMMC's data timer covers the card's busy in hardware as well).
  *
  * BUFFER. SDMMC1's IDMA reaches AXI SRAM and not DTCM or the D2/D3 SRAMs, so
  * the object must be in AXI SRAM (the .bss of the H743 linker scripts);
@@ -97,7 +101,7 @@ private:
   void startChunk(uint32_t lba, uint32_t n);
   void startWrite();
   Result advance();
-  Result advanceTimed();
+  Result advanceTimed(uint32_t timeout_us);
 
   bool _ready = false;
   Result _fault = Result::Ok;
@@ -120,6 +124,7 @@ private:
   uint32_t _chunk_lba = 0;
   uint32_t _chunk_n = 0;
   uint32_t _chunk_t0 = 0;
+  uint32_t _phase_t0 = 0;       // start of the phase under way
   uint32_t _blocks_written = 0;
   uint32_t _busy_max_us = 0;
 
