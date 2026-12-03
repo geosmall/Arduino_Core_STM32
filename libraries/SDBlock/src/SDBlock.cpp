@@ -250,6 +250,7 @@ SDBlockSPI::Result SDBlockSPI::checkUsable(bool allow_stream) const
 SDBlockSPI::Result SDBlockSPI::setFault(Result r)
 {
   _fault = r;
+  _rec = Rec::None;
   _state = State::Idle;
   _submitted = false;
   _card_busy = false;
@@ -264,6 +265,14 @@ SDBlockSPI::Result SDBlockSPI::pollBusy()
   if (!_card_busy) {
     return Result::Ok;
   }
+#if defined(SDBLOCK_FAULT_INJECTION)
+  if (_inject != Result::Ok && _inject_after_data && _state != State::Idle &&
+      _blocks_written == _inject_block + 1) {
+    const Result f = _inject;
+    _inject = Result::Ok;
+    return f;   // as if the busy after that block ran past the limit
+  }
+#endif
   bool rdy = (xchg(0xFF) == 0xFF);
   const uint32_t dt = micros() - _busy_t0;
   if (!rdy && dt > STREAM_BUSY_TIMEOUT_US && !_spi_fault) {
@@ -277,12 +286,13 @@ SDBlockSPI::Result SDBlockSPI::pollBusy()
     return setFault(Result::Timeout);
   }
   if (!rdy) {
-    if (dt > STREAM_BUSY_TIMEOUT_US) {
-      return setFault(Result::Timeout);
-    }
-    return Result::Busy;
+    // A stream fault: the caller recovers (step()) or faults (streamOpen()).
+    return dt > STREAM_BUSY_TIMEOUT_US ? Result::Timeout : Result::Busy;
   }
   _card_busy = false;
+  if (!_xfer_faulted) {
+    _failures = 0;   // a transfer completed with no fault ends a row
+  }
   _busy_max_us = dt > _busy_max_us ? dt : _busy_max_us;
   if (_state == State::Idle) {
     deselect();  // the stop token's busy is over: the stream is closed
@@ -310,6 +320,17 @@ SDBlockSPI::Result SDBlockSPI::begin(uint32_t clock_hz)
   _busy_max_us = 0;
   _begin_attempts = 0;
   _high_speed = false;
+  _rec = Rec::None;
+  _cmd25 = false;
+  _xfer_faulted = false;
+  _resend = false;
+  _failures = 0;
+  _recoveries = 0;
+  _lost_blocks = 0;
+  _last_stream_fault = Result::Ok;
+#if defined(SDBLOCK_FAULT_INJECTION)
+  _inject = Result::Ok;
+#endif
 
   // Chip select high before the pin becomes an output (the port clock first:
   // a write to an unclocked port is lost). See SPIFlash::begin().
@@ -600,6 +621,176 @@ SDBlockSPI::Result SDBlockSPI::setPieceBytes(uint32_t bytes)
   return Result::Ok;
 }
 
+// ---------------------------------------------------------------------------
+// Stream faults and recovery (see SDBlock.h, RECOVERY)
+
+// A stream fault: a recovery starts, or after MAX_STREAM_FAILURES in a row
+// the device faults.
+SDBlockSPI::Result SDBlockSPI::streamFault(Result r)
+{
+  _last_stream_fault = r;
+  _xfer_faulted = true;
+  if (++_failures >= MAX_STREAM_FAILURES) {
+    return setFault(r);
+  }
+  _card_busy = false;
+  setRec(Rec::WaitReady);
+  return Result::Busy;
+}
+
+void SDBlockSPI::setRec(Rec next)
+{
+  _rec = next;
+  _rec_t0 = micros();
+}
+
+// A command frame to send one byte per cmdStep(): NCR byte, command,
+// argument, CRC (checked only for CMD0 and CMD8, which recovery does not send).
+void SDBlockSPI::cmdStart(uint8_t idx, uint32_t arg)
+{
+  const uint8_t frame[sizeof(_cmd_frame)] = {0xFF, uint8_t(0x40 | idx), uint8_t(arg >> 24),
+                                             uint8_t(arg >> 16), uint8_t(arg >> 8), uint8_t(arg),
+                                             0x01};
+  memcpy(_cmd_frame, frame, sizeof(_cmd_frame));
+  _cmd_pos = 0;
+  _cmd_polls = 0;
+  _last_cmd = idx;
+}
+
+// One byte of the command under way: Busy, Ok (R1 in _last_r1), or
+// CommandError when no R1 came within R1_BYTES.
+SDBlockSPI::Result SDBlockSPI::cmdStep()
+{
+  if (_cmd_pos < sizeof(_cmd_frame)) {
+    txOnly(&_cmd_frame[_cmd_pos++], 1);
+    return Result::Busy;
+  }
+  const uint8_t r = xchg(0xFF);
+  _last_r1 = r;
+  if (!(r & 0x80)) {
+    return Result::Ok;
+  }
+  return (++_cmd_polls >= R1_BYTES) ? Result::CommandError : Result::Busy;
+}
+
+// One recovery step: one byte (two when chip select is cycled). Busy until
+// the stream is open again (or, after a stop token of its own, closed); a
+// failure is another stream fault.
+SDBlockSPI::Result SDBlockSPI::recoveryStep()
+{
+  // R2 status byte: write error, CC error, card ECC failed, WP violation,
+  // out of range.
+  constexpr uint8_t STATUS_WRITE_ERRORS = 0xBC;
+  if (micros() - _rec_t0 > STREAM_BUSY_TIMEOUT_US) {
+    return streamFault(Result::Timeout);
+  }
+  Result r;
+  switch (_rec) {
+  case Rec::WaitReady:
+    if (xchg(0xFF) != 0xFF) {
+      return Result::Busy;
+    }
+    setRec(_cmd25 ? Rec::StopToken : Rec::Reselect);
+    return Result::Busy;
+  case Rec::StopToken: {
+    const uint8_t stop = TOKEN_STOP;
+    txOnly(&stop, 1);
+    _cmd25 = false;
+    setRec(Rec::StopGap);
+    return Result::Busy;
+  }
+  case Rec::StopGap:
+    xchg(0xFF);  // one byte before the card signals busy
+    setRec(Rec::StopBusy);
+    return Result::Busy;
+  case Rec::StopBusy:
+    if (xchg(0xFF) != 0xFF) {
+      return Result::Busy;
+    }
+    setRec(Rec::Reselect);
+    return Result::Busy;
+  case Rec::Reselect:
+    deselect();
+    select();
+    cmdStart(13, 0);
+    setRec(Rec::Status);
+    return Result::Busy;
+  case Rec::Status:
+    r = cmdStep();
+    if (r == Result::Busy) {
+      return r;
+    }
+    if (r != Result::Ok || _last_r1 != 0) {
+      return streamFault(Result::CommandError);   // idle (reset) or an error
+    }
+    setRec(Rec::StatusByte);
+    return Result::Busy;
+  case Rec::StatusByte: {
+    const uint8_t status = xchg(0xFF);
+    if (!_resend && _blocks_written > 0 && (status & STATUS_WRITE_ERRORS)) {
+      _lost_blocks++;   // the block the card took before its busy
+    }
+    const uint32_t left = _stream_count - _blocks_written;
+    if (_state == State::Idle || left == 0) {
+      // Already closed, or nothing left to write: the stream stays closed,
+      // or open with no CMD25 under it (streamClose() then sends no stop).
+      if (_state == State::Idle) {
+        deselect();
+        _in_stream = false;
+      }
+      _rec = Rec::None;
+      _recoveries++;
+      return Result::Ok;
+    }
+    cmdStart(55, 0);
+    setRec(Rec::App);
+    return Result::Busy;
+  }
+  case Rec::App:
+  case Rec::Count:
+  case Rec::Open: {
+    r = cmdStep();
+    if (r == Result::Busy) {
+      return r;
+    }
+    if (r != Result::Ok || _last_r1 != 0) {
+      return streamFault(Result::CommandError);
+    }
+    const uint32_t left = _stream_count - _blocks_written;
+    if (_rec == Rec::App) {
+      cmdStart(23, left < ACMD23_MAX ? left : ACMD23_MAX);
+      setRec(Rec::Count);
+    } else if (_rec == Rec::Count) {
+      cmdStart(25, _stream_lba + _blocks_written);
+      setRec(Rec::Open);
+    } else {
+      _cmd25 = true;
+      setRec(Rec::OpenGap);
+    }
+    return Result::Busy;
+  }
+  case Rec::OpenGap:
+    xchg(0xFF);  // one byte gap before the first start token
+    _off = 0;    // a block submitted (the faulted one, or the next) starts over
+    _resend = false;
+    _rec = Rec::None;
+    _recoveries++;
+    return Result::Ok;
+  default:
+    _rec = Rec::None;
+    return Result::Ok;
+  }
+}
+
+#if defined(SDBLOCK_FAULT_INJECTION)
+void SDBlockSPI::injectFault(Result r, uint32_t at_block, bool after_data)
+{
+  _inject = r;
+  _inject_block = at_block;
+  _inject_after_data = after_data;
+}
+#endif
+
 SDBlockSPI::Result SDBlockSPI::streamOpen(uint32_t lba, uint32_t count)
 {
   Result r = checkUsable(false);
@@ -611,6 +802,9 @@ SDBlockSPI::Result SDBlockSPI::streamOpen(uint32_t lba, uint32_t count)
   }
   // The stop token of a previous stream may still hold the card busy.
   r = pollBusy();
+  if (r == Result::Timeout && _fault == Result::Ok) {
+    return setFault(r);
+  }
   if (r != Result::Ok) {
     return r;
   }
@@ -631,6 +825,9 @@ SDBlockSPI::Result SDBlockSPI::streamOpen(uint32_t lba, uint32_t count)
   }
   xchg(0xFF);  // one byte gap before the first start token
   _in_stream = true;
+  _cmd25 = true;
+  _stream_lba = lba;
+  _stream_count = count;
   _state = State::Streaming;
   _submitted = false;
   _off = 0;
@@ -673,7 +870,15 @@ SDBlockSPI::Result SDBlockSPI::step()
   if (r != Result::Ok) {
     return r;
   }
+  if (_rec != Rec::None) {
+    r = recoveryStep();
+    return _spi_fault ? setFault(Result::Timeout) : r;
+  }
   r = pollBusy();
+  if (r == Result::Timeout && _fault == Result::Ok) {
+    _resend = false;   // the card took the block before its busy
+    return streamFault(r);
+  }
   if (r != Result::Ok) {
     return r;
   }
@@ -682,6 +887,7 @@ SDBlockSPI::Result SDBlockSPI::step()
     if (_off == 0) {
       const uint8_t token = TOKEN_MULTI;
       txOnly(&token, 1);
+      _xfer_faulted = false;   // a new transfer, or a resend
     }
     const uint32_t n = (BLOCK_SIZE - _off < _piece) ? BLOCK_SIZE - _off : _piece;
     txOnly(_buf + _off, n);
@@ -693,8 +899,18 @@ SDBlockSPI::Result SDBlockSPI::step()
       if (_spi_fault) {
         return setFault(Result::Timeout);
       }
-      if ((resp & 0x1F) != DATA_ACCEPTED) {
-        return setFault(Result::WriteError);
+      bool accepted = (resp & 0x1F) == DATA_ACCEPTED;
+#if defined(SDBLOCK_FAULT_INJECTION)
+      if (_inject != Result::Ok && !_inject_after_data && _blocks_written == _inject_block) {
+        accepted = false;   // the card did take it: the resend writes it again
+        _inject = Result::Ok;
+      }
+#endif
+      if (!accepted) {
+        _off = 0;
+        _resend = true;   // still in _buf and submitted
+        _card_busy = true;   // the card may be busy: the recovery waits it out
+        return streamFault(Result::WriteError);
       }
       _off = 0;
       _submitted = false;
@@ -703,12 +919,20 @@ SDBlockSPI::Result SDBlockSPI::step()
       _busy_t0 = micros();
     }
   } else if (_state == State::Closing) {
-    const uint8_t stop = TOKEN_STOP;
-    txOnly(&stop, 1);
-    xchg(0xFF);  // one byte before the card signals busy
     _state = State::Idle;
-    _card_busy = true;
-    _busy_t0 = micros();
+    if (_cmd25) {
+      const uint8_t stop = TOKEN_STOP;
+      txOnly(&stop, 1);
+      xchg(0xFF);  // one byte before the card signals busy
+      _cmd25 = false;
+      _card_busy = true;
+      _busy_t0 = micros();
+    } else {
+      // A recovery already stopped the write. A stop token outside CMD25 is
+      // not ignored: its last bits (0 then 1) start a command frame.
+      deselect();
+      _in_stream = false;
+    }
   }
   return _spi_fault ? setFault(Result::Timeout) : Result::Ok;
 }

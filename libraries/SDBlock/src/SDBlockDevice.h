@@ -23,12 +23,24 @@
  * accepted only while blockFree(); submitted blocks are then sent by later
  * step() calls and the stream is closed when streaming() is false.
  *
- * FAULT. In a stream, a busy that a step() finds still on
- * STREAM_BUSY_TIMEOUT_US after it began, or a failed transfer, faults the
- * device: every call then
- * returns the fault until begin() is called again. A step that comes late
- * (the caller did not call step() for a while) and finds the busy over is
- * not a fault.
+ * STREAM FAULTS AND RECOVERY. In a stream, a busy that a step() finds still
+ * on STREAM_BUSY_TIMEOUT_US after it began, or a failed transfer, is a stream
+ * fault. A step that comes late (the caller did not call step() for a while)
+ * and finds the busy over is not. After a stream fault the back end recovers
+ * in later step() calls, each one bounded (blockFree() false, step() Busy
+ * meanwhile): it stops the card's write and waits until the card reports
+ * itself ready. Then the data that may not be on the card is sent again (a
+ * fault before the card took the data: the blocks are still in the back
+ * end's buffer); data the card took (a fault in its busy afterwards) is not
+ * sent again, and if the card then reports a write error those blocks count
+ * in lostBlocks(). A failed recovery is another stream fault.
+ * MAX_STREAM_FAILURES stream faults in a row (a transfer that completes with
+ * no fault, a resend included, ends a row) fault the device: every call then returns the fault
+ * until begin() is called again.
+ *
+ * TEST HOOK. Built with SDBLOCK_FAULT_INJECTION defined, injectFault() makes
+ * the back end act as if a stream fault happened at a chosen block. Not for
+ * flight builds.
  *
  * Objects are the caller's, static; nothing is deleted through this class.
  */
@@ -63,6 +75,9 @@ public:
   // Longest card busy accepted in a stream (in flight), as Betaflight's
   // write timeout: a card that holds busy longer faults the stream.
   static constexpr uint32_t STREAM_BUSY_TIMEOUT_US = 250000;
+  // Stream faults in a row that fault the device, as Betaflight's and INav's
+  // limit of consecutive card failures.
+  static constexpr uint32_t MAX_STREAM_FAILURES = 8;
 
   // Card initialisation, then the clock set to at most
   // min(clock_hz, MAX_CLOCK_HZ) and the card's size read. Clears a fault.
@@ -103,6 +118,22 @@ public:
   // or resetBusyMax(), as seen by step(). What it covers is per back end.
   virtual uint32_t busyMaxUs() const = 0;
   virtual void resetBusyMax() = 0;
+
+  // Stream faults recovered since begin(); the last stream fault's result
+  // (Ok if none); blocks the card took and then reported a write error for
+  // (not sent again: their data may be missing). See STREAM FAULTS.
+  virtual uint32_t recoveries() const = 0;
+  virtual Result lastStreamFault() const = 0;
+  virtual uint32_t lostBlocks() const = 0;
+  // A recovery is under way.
+  virtual bool recovering() const = 0;
+
+#if defined(SDBLOCK_FAULT_INJECTION)
+  // Acts as if a stream fault r happened in the transfer of block at_block
+  // (counted from the stream's start): before the card took its data, or
+  // (after_data) in the card's busy after it. One fault per call.
+  virtual void injectFault(Result r, uint32_t at_block, bool after_data) = 0;
+#endif
 
 protected:
   ~SDBlockDevice() = default;

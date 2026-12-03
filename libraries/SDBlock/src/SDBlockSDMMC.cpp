@@ -21,6 +21,9 @@ constexpr uint32_t CLEAR_ALL = 0x1FE00FFF;
 
 // R1 (card status): the error bits, the state field, READY_FOR_DATA, APP_CMD.
 constexpr uint32_t R1_ERRORS = 0xFDFFE008;
+// R1 bits that report a failed write: OUT_OF_RANGE, ADDRESS_ERROR,
+// WP_VIOLATION, CARD_ECC_FAILED, CC_ERROR, ERROR.
+constexpr uint32_t R1_WRITE_ERRORS = 0xC4380000;
 constexpr uint32_t R1_READY = 1UL << 8;
 constexpr uint32_t R1_APP_CMD = 1UL << 5;
 constexpr uint32_t STATE_TRAN = 4;
@@ -217,6 +220,15 @@ SDBlockDevice::Result SDBlockSDMMC::begin(uint32_t clock_hz)
   _rca = 0;
   _blocks_written = 0;
   _busy_max_us = 0;
+  _failures = 0;
+  _recoveries = 0;
+  _lost_blocks = 0;
+  _last_stream_fault = Result::Ok;
+  _data_done = false;
+  _chunk_faulted = false;
+#if defined(SDBLOCK_FAULT_INJECTION)
+  _inject = Result::Ok;
+#endif
 
   // SDMMC1's IDMA reaches AXI SRAM only (RM0433 2.1.6).
   const uintptr_t lo = uintptr_t(_buf);
@@ -467,6 +479,8 @@ void SDBlockSDMMC::startChunk(uint32_t lba, uint32_t n)
   _chunk_n = n;
   _chunk_t0 = micros();
   _phase_t0 = _chunk_t0;
+  _data_done = false;
+  _chunk_faulted = false;   // a resend that completes ends a row too
   if (_pre_erase && n > 1) {
     startCommand(55, _rca, R_SHORT);
     _phase = Phase::App;
@@ -493,6 +507,12 @@ SDBlockDevice::Result SDBlockSDMMC::advance()
   switch (_phase) {
   case Phase::None:
     return Result::Ok;
+  case Phase::RecPower:
+  case Phase::RecStop:
+  case Phase::RecStopBusy:
+  case Phase::RecClear:
+  case Phase::RecStatus:
+    return advanceRecovery();
   case Phase::App:
     r = pollResponse();
     if (r != Result::Ok) {
@@ -525,6 +545,7 @@ SDBlockDevice::Result SDBlockSDMMC::advance()
       return Result::Busy;
     }
     SDMMC1->IDMACTRL = 0;
+    _data_done = true;
     if (_chunk_n > 1) {
       startCommand(12, 0, R_SHORT | SDMMC_CMD_CMDSTOP);
       _phase = Phase::StopResp;
@@ -585,6 +606,99 @@ SDBlockDevice::Result SDBlockSDMMC::advanceTimed(uint32_t timeout_us)
   }
   return r;
 }
+
+// A stream fault: a recovery starts (SDBlockSDMMC.h, RECOVERY), or after
+// MAX_STREAM_FAILURES in a row the device faults.
+SDBlockDevice::Result SDBlockSDMMC::streamFault(Result r)
+{
+  if (_phase == Phase::Write && (SDMMC1->STA & SDMMC_STA_DATAEND)) {
+    _data_done = true;
+  }
+  _last_stream_fault = r;
+  _chunk_faulted = true;
+  if (++_failures >= MAX_STREAM_FAILURES) {
+    return setFault(r);
+  }
+  // The block reset ends the IDMA and the data path; the card keeps its
+  // address, selection and bus width.
+  __HAL_RCC_SDMMC1_FORCE_RESET();
+  __HAL_RCC_SDMMC1_RELEASE_RESET();
+  setClock(_clock_hz, true);
+  SDMMC1->POWER = SDMMC_POWER_PWRCTRL;
+  _phase = Phase::RecPower;
+  _phase_t0 = micros();
+  return Result::Busy;
+}
+
+// One look at the recovery's phase. Busy until the card is ready again; then
+// the chunk is started again (Busy), or, its data having ended, it counts as
+// written (Ok); or a failure, which is another stream fault.
+SDBlockDevice::Result SDBlockSDMMC::advanceRecovery()
+{
+  const uint32_t sta = SDMMC1->STA;
+  constexpr uint32_t ENDED = SDMMC_STA_CMDREND | SDMMC_STA_CTIMEOUT | SDMMC_STA_CCRCFAIL;
+  switch (_phase) {
+  case Phase::RecPower:
+    // The clock has run since the last step: send the stop.
+    startCommand(12, 0, R_SHORT | SDMMC_CMD_CMDSTOP);
+    _phase = Phase::RecStop;
+    return Result::Busy;
+  case Phase::RecStop:
+    // Any end: a card already out of the write refuses CMD12.
+    if (!(sta & ENDED)) {
+      return Result::Busy;
+    }
+    _phase = Phase::RecStopBusy;
+    return Result::Busy;
+  case Phase::RecStopBusy:
+    if (sta & (SDMMC_STA_BUSYD0 | SDMMC_STA_DPSMACT)) {
+      return Result::Busy;
+    }
+    startCommand(13, _rca, R_SHORT);
+    _phase = Phase::RecClear;
+    return Result::Busy;
+  case Phase::RecClear:
+    // Reads (and so clears) the status bits of what went before.
+    if (!(sta & ENDED)) {
+      return Result::Busy;
+    }
+    _clear_r1 = (sta & SDMMC_STA_CMDREND) ? uint32_t(SDMMC1->RESP1) : 0;
+    startCommand(13, _rca, R_SHORT);
+    _phase = Phase::RecStatus;
+    return Result::Busy;
+  case Phase::RecStatus: {
+    const Result r = pollResponse();
+    if (r != Result::Ok) {
+      return r;
+    }
+    if (cardState(_last_r1) != STATE_TRAN || !(_last_r1 & R1_READY)) {
+      startCommand(13, _rca, R_SHORT);
+      return Result::Busy;
+    }
+    _recoveries++;
+    if (!_data_done) {
+      startChunk(_chunk_lba, _chunk_n);   // the buffer still holds it
+      return Result::Busy;
+    }
+    if (_clear_r1 & R1_WRITE_ERRORS) {
+      _lost_blocks += _chunk_n;
+    }
+    _phase = Phase::None;
+    return Result::Ok;
+  }
+  default:
+    return Result::Ok;
+  }
+}
+
+#if defined(SDBLOCK_FAULT_INJECTION)
+void SDBlockSDMMC::injectFault(Result r, uint32_t at_block, bool after_data)
+{
+  _inject = r;
+  _inject_block = at_block;
+  _inject_after_data = after_data;
+}
+#endif
 
 SDBlockDevice::Result SDBlockSDMMC::writeBlocks(uint32_t lba, const uint8_t *src, uint32_t n)
 {
@@ -681,12 +795,24 @@ SDBlockDevice::Result SDBlockSDMMC::step()
     return r;
   }
   if (_phase != Phase::None) {
+#if defined(SDBLOCK_FAULT_INJECTION)
+    if (_inject != Result::Ok && _inject_after_data &&
+        (_phase == Phase::StopResp || _phase == Phase::StopBusy || _phase == Phase::Status) &&
+        _inject_block >= _blocks_written && _inject_block < _blocks_written + _chunk_n) {
+      const Result f = _inject;
+      _inject = Result::Ok;
+      return streamFault(f);
+    }
+#endif
     r = advanceTimed(STREAM_BUSY_TIMEOUT_US);
     if (r == Result::Busy) {
       return r;
     }
     if (r != Result::Ok) {
-      return setFault(r);
+      return streamFault(r);
+    }
+    if (!_chunk_faulted) {
+      _failures = 0;   // a transfer completed with no fault ends a row
     }
     const uint32_t dt = micros() - _chunk_t0;
     _busy_max_us = dt > _busy_max_us ? dt : _busy_max_us;
@@ -695,6 +821,15 @@ SDBlockDevice::Result SDBlockSDMMC::step()
     _queued = 0;
   } else if (_queued >= _chunk || (_state == State::Closing && _queued)) {
     startChunk(_stream_lba, _queued);
+#if defined(SDBLOCK_FAULT_INJECTION)
+    // Before the card took the data: the IDMA transfer has just started.
+    if (_inject != Result::Ok && !_inject_after_data && _inject_block >= _blocks_written &&
+        _inject_block < _blocks_written + _chunk_n) {
+      const Result f = _inject;
+      _inject = Result::Ok;
+      return streamFault(f);
+    }
+#endif
     return Result::Ok;
   }
   if (_state == State::Closing && _queued == 0) {

@@ -26,11 +26,26 @@
  * Chip select is held low from streamOpen() to the stop token. The caller
  * calls step() once per frame; the step's worst case is one piece plus one
  * byte (two after a step that comes past STREAM_BUSY_TIMEOUT_US: the first
- * byte after a pause shows the busy level from before it). In a stream, a busy longer than STREAM_BUSY_TIMEOUT_US (a step that
- * comes late and finds the card ready is not a fault) or a rejected data
- * response faults the device, and so does an SPI flag wait at its spin limit
- * in any call: every call then returns the fault until begin() is called
- * again. Errors of the waiting calls are returned without a fault.
+ * byte after a pause shows the busy level from before it).
+ *
+ * STREAM FAULTS (SDBlockDevice.h): a busy longer than STREAM_BUSY_TIMEOUT_US
+ * (a step that comes late and finds the card ready is not one) or a rejected
+ * data response. An SPI flag wait at its spin limit, in any call, faults the
+ * device at once: the SPI block itself is stuck. Every call then returns the
+ * fault until begin() is called again. Errors of the waiting calls are
+ * returned without a fault.
+ *
+ * RECOVERY. One byte per step(), so a step stays within one piece even at
+ * the 400 kHz init clock: the card's busy waited out (one byte per poll);
+ * the stop token if the card may be inside CMD25, and its busy; chip select
+ * cycled; CMD13 (SEND_STATUS, R2) sent a byte at a time, R1 polled, the
+ * status byte read; then ACMD23 + CMD25 reopen the stream at the block that
+ * may be missing, each command a byte at a time. Each step's wait is bounded
+ * by STREAM_BUSY_TIMEOUT_US, each command by its R1 window. A block whose
+ * data response was rejected is in the buffer and is sent again; a block
+ * whose data response was accepted (a fault in its busy) is not, and counts
+ * as lost if the status byte reports a write error. A card that reports
+ * itself idle (reset) fails the recovery: re-initialising it is a later step.
  *
  * Only whole blocks are written: streamClose() is refused with a block
  * partly sent or submitted and not sent; the caller pads its last block.
@@ -111,7 +126,7 @@ public:
 
   // The back end's block buffer. Fill it only while blockFree().
   uint8_t *block() override { return _buf; }
-  bool blockFree() const override { return !_submitted; }
+  bool blockFree() const override { return !_submitted && _rec == Rec::None; }
 
   // Marks block() as holding the next block of the stream.
   Result submit() override;
@@ -132,7 +147,20 @@ public:
   uint32_t busyMaxUs() const override { return _busy_max_us; }
   void resetBusyMax() override { _busy_max_us = 0; }
 
+  uint32_t recoveries() const override { return _recoveries; }
+  Result lastStreamFault() const override { return _last_stream_fault; }
+  uint32_t lostBlocks() const override { return _lost_blocks; }
+  bool recovering() const override { return _rec != Rec::None; }
+#if defined(SDBLOCK_FAULT_INJECTION)
+  void injectFault(Result r, uint32_t at_block, bool after_data) override;
+#endif
+
 private:
+  // Recovery steps (see RECOVERY), one bounded action per step().
+  enum class Rec : uint8_t {
+    None, WaitReady, StopToken, StopGap, StopBusy, Reselect, Status, StatusByte,
+    App, Count, Open, OpenGap
+  };
   enum class State : uint8_t { Idle, Streaming, Closing };
 
   uint8_t xchg(uint8_t out);
@@ -150,6 +178,11 @@ private:
   Result checkUsable(bool allow_stream) const;
   Result setFault(Result r);
   Result pollBusy();
+  Result streamFault(Result r);
+  Result recoveryStep();
+  void setRec(Rec next);
+  void cmdStart(uint8_t idx, uint32_t arg);
+  Result cmdStep();
 
   SPIClass _spi;
   SPI_TypeDef *_instance;
@@ -177,6 +210,26 @@ private:
   uint32_t _off = 0;            // bytes of the submitted block sent
   uint32_t _blocks_written = 0;
   uint32_t _busy_max_us = 0;
+  uint32_t _stream_lba = 0;     // the stream's first block and its count
+  uint32_t _stream_count = 0;
+
+  Rec _rec = Rec::None;
+  bool _cmd25 = false;          // CMD25 open: a stop token is due before anything else
+  uint32_t _rec_t0 = 0;         // start of the recovery step under way
+  bool _xfer_faulted = false;   // a stream fault in this block's transfer
+  bool _resend = false;         // the faulted block is still in _buf
+  uint32_t _failures = 0;       // stream faults in a row
+  uint32_t _recoveries = 0;
+  uint32_t _lost_blocks = 0;
+  Result _last_stream_fault = Result::Ok;
+  uint8_t _cmd_frame[7] = {};   // a command sent one byte per step
+  uint8_t _cmd_pos = 0;
+  uint8_t _cmd_polls = 0;
+#if defined(SDBLOCK_FAULT_INJECTION)
+  Result _inject = Result::Ok;
+  uint32_t _inject_block = 0;
+  bool _inject_after_data = false;
+#endif
 
   // Placed by the back end; any CPU-reachable RAM suits polled SPI.
   alignas(4) uint8_t _buf[BLOCK_SIZE];
