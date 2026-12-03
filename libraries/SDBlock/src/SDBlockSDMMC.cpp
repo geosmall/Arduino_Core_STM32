@@ -222,10 +222,12 @@ SDBlockDevice::Result SDBlockSDMMC::begin(uint32_t clock_hz)
   _busy_max_us = 0;
   _failures = 0;
   _recoveries = 0;
+  _reinits = 0;
   _lost_blocks = 0;
   _last_stream_fault = Result::Ok;
   _data_done = false;
   _chunk_faulted = false;
+  _reinit = false;
 #if defined(SDBLOCK_FAULT_INJECTION)
   _inject = Result::Ok;
 #endif
@@ -355,6 +357,7 @@ SDBlockDevice::Result SDBlockSDMMC::begin(uint32_t clock_hz)
     return r;
   }
   setClock(hz, true);
+  _bus_hz = hz;
 
   // ACMD13: SD status, 64 bytes. AU_SIZE (bits 431:428) gives the allocation
   // unit; a card that does not answer leaves it unknown (0).
@@ -513,6 +516,21 @@ SDBlockDevice::Result SDBlockSDMMC::advance()
   case Phase::RecClear:
   case Phase::RecStatus:
     return advanceRecovery();
+  case Phase::RiPower:
+  case Phase::RiCmd0:
+  case Phase::RiCmd0Wait:
+  case Phase::RiCmd8:
+  case Phase::RiApp41:
+  case Phase::RiAcmd41:
+  case Phase::RiCmd2:
+  case Phase::RiCmd3:
+  case Phase::RiCmd7:
+  case Phase::RiCmd7Busy:
+  case Phase::RiApp42:
+  case Phase::RiAcmd42:
+  case Phase::RiApp6:
+  case Phase::RiAcmd6:
+    return advanceReinit();
   case Phase::App:
     r = pollResponse();
     if (r != Result::Ok) {
@@ -614,18 +632,34 @@ SDBlockDevice::Result SDBlockSDMMC::streamFault(Result r)
   if (_phase == Phase::Write && (SDMMC1->STA & SDMMC_STA_DATAEND)) {
     _data_done = true;
   }
+  // A programming error reported in the chunk's own CMD12 or CMD13 response
+  // (bits cleared by that read): the data is not on the card; the buffer
+  // still holds it.
+  if ((_phase == Phase::StopResp || _phase == Phase::StopBusy || _phase == Phase::Status) &&
+      (_last_r1 & R1_WRITE_ERRORS)) {
+    _data_done = false;
+  }
   _last_stream_fault = r;
   _chunk_faulted = true;
+  if (_phase >= Phase::RecPower) {
+    _reinit = true;   // stop and ask failed (or a re-init did): re-initialise
+  }
   if (++_failures >= MAX_STREAM_FAILURES) {
     return setFault(r);
   }
-  // The block reset ends the IDMA and the data path; the card keeps its
-  // address, selection and bus width.
+  // The block reset ends the IDMA and the data path. A card that kept its
+  // address, selection and bus width needs only the stop; otherwise it is
+  // initialised again at 400 kHz, 1-bit.
   __HAL_RCC_SDMMC1_FORCE_RESET();
   __HAL_RCC_SDMMC1_RELEASE_RESET();
-  setClock(_clock_hz, true);
+  if (_reinit) {
+    setClock(INIT_CLOCK_HZ, false);
+    _phase = Phase::RiPower;
+  } else {
+    setClock(_bus_hz, true);
+    _phase = Phase::RecPower;
+  }
   SDMMC1->POWER = SDMMC_POWER_PWRCTRL;
-  _phase = Phase::RecPower;
   _phase_t0 = micros();
   return Result::Busy;
 }
@@ -671,32 +705,187 @@ SDBlockDevice::Result SDBlockSDMMC::advanceRecovery()
     if (r != Result::Ok) {
       return r;
     }
+    if (cardState(_last_r1) < STATE_TRAN) {
+      return fail(Result::CommandError);   // reset or deselected: re-initialise
+    }
     if (cardState(_last_r1) != STATE_TRAN || !(_last_r1 & R1_READY)) {
       startCommand(13, _rca, R_SHORT);
       return Result::Busy;
     }
-    _recoveries++;
-    if (!_data_done) {
-      startChunk(_chunk_lba, _chunk_n);   // the buffer still holds it
-      return Result::Busy;
-    }
-    if (_clear_r1 & R1_WRITE_ERRORS) {
-      _lost_blocks += _chunk_n;
-    }
-    _phase = Phase::None;
-    return Result::Ok;
+    return recovered();
   }
   default:
     return Result::Ok;
   }
 }
 
+// The card is ready again: the chunk is sent again, or counts as written.
+SDBlockDevice::Result SDBlockSDMMC::recovered()
+{
+  _recoveries++;
+  _reinit = false;
+  // Taken by the card (DATAEND) and no programming error since: on the
+  // card (SD Physical Layer spec: a transfer that fails returns the card to
+  // the transfer state without programming, 4.3; programming errors are
+  // reported in the status, cleared by read, 4.10.1). Otherwise the buffer,
+  // which holds the chunk until then, sends it again.
+  if (!_data_done || (_clear_r1 & R1_WRITE_ERRORS)) {
+    startChunk(_chunk_lba, _chunk_n);
+    return Result::Busy;
+  }
+  _phase = Phase::None;
+  return Result::Ok;
+}
+
+// One look at the re-initialisation's phase (see SDBlockSDMMC.h,
+// RE-INITIALISATION): begin()'s sequence, one command phase per step.
+SDBlockDevice::Result SDBlockSDMMC::advanceReinit()
+{
+  const uint32_t sta = SDMMC1->STA;
+  Result r;
+  switch (_phase) {
+  case Phase::RiPower:
+    // Over 1 ms and 74 card clocks of power before the first command.
+    if (micros() - _phase_t0 < 3000) {
+      return Result::Busy;
+    }
+    startCommand(0, 0, R_NONE);
+    _phase = Phase::RiCmd0;
+    return Result::Busy;
+  case Phase::RiCmd0:
+    if (!(sta & (SDMMC_STA_CMDSENT | SDMMC_STA_CTIMEOUT))) {
+      return Result::Busy;
+    }
+    _phase = Phase::RiCmd0Wait;
+    return Result::Busy;
+  case Phase::RiCmd0Wait:
+    if (micros() - _phase_t0 < 1000) {
+      return Result::Busy;
+    }
+    startCommand(8, CMD8_ARG, R_SHORT);
+    _phase = Phase::RiCmd8;
+    return Result::Busy;
+  case Phase::RiCmd8:
+    if (sta & (SDMMC_STA_CTIMEOUT | SDMMC_STA_CCRCFAIL)) {
+      return fail(Result::NoCard);
+    }
+    if (!(sta & SDMMC_STA_CMDREND)) {
+      return Result::Busy;
+    }
+    if ((SDMMC1->RESP1 & 0xFFF) != CMD8_ARG) {
+      return fail(Result::UnsupportedCard);
+    }
+    _ri_t0 = millis();
+    startCommand(55, 0, R_SHORT);
+    _phase = Phase::RiApp41;
+    return Result::Busy;
+  case Phase::RiApp41:
+    r = pollResponse();
+    if (r != Result::Ok) {
+      return r;
+    }
+    startCommand(41, ACMD41_ARG, R_NOCRC);
+    _phase = Phase::RiAcmd41;
+    return Result::Busy;
+  case Phase::RiAcmd41: {
+    // R3 carries no CRC: CCRCFAIL is expected.
+    if (sta & SDMMC_STA_CTIMEOUT) {
+      return fail(Result::CommandError);
+    }
+    if (!(sta & (SDMMC_STA_CMDREND | SDMMC_STA_CCRCFAIL))) {
+      return Result::Busy;
+    }
+    const uint32_t ocr = SDMMC1->RESP1;
+    if (!(ocr & (1UL << 31))) {
+      if (millis() - _ri_t0 > ACMD41_TIMEOUT_MS) {
+        return fail(Result::Timeout);
+      }
+      startCommand(55, 0, R_SHORT);
+      _phase = Phase::RiApp41;
+      return Result::Busy;
+    }
+    if (!(ocr & (1UL << 30))) {
+      return fail(Result::UnsupportedCard);
+    }
+    startCommand(2, 0, R_LONG);
+    _phase = Phase::RiCmd2;
+    return Result::Busy;
+  }
+  case Phase::RiCmd2:
+    if (sta & (SDMMC_STA_CTIMEOUT | SDMMC_STA_CCRCFAIL)) {
+      return fail(Result::CommandError);
+    }
+    if (!(sta & SDMMC_STA_CMDREND)) {
+      return Result::Busy;
+    }
+    startCommand(3, 0, R_SHORT);
+    _phase = Phase::RiCmd3;
+    return Result::Busy;
+  case Phase::RiCmd3:
+    if (sta & (SDMMC_STA_CTIMEOUT | SDMMC_STA_CCRCFAIL)) {
+      return fail(Result::CommandError);
+    }
+    if (!(sta & SDMMC_STA_CMDREND)) {
+      return Result::Busy;
+    }
+    _rca = SDMMC1->RESP1 & 0xFFFF0000u;   // the card may publish a new RCA
+    setClock(_bus_hz, false);
+    startCommand(7, _rca, R_SHORT);
+    _phase = Phase::RiCmd7;
+    return Result::Busy;
+  case Phase::RiCmd7:
+    r = pollResponse();
+    if (r != Result::Ok) {
+      return r;
+    }
+    _phase = Phase::RiCmd7Busy;
+    return Result::Busy;
+  case Phase::RiCmd7Busy:
+    if (sta & (SDMMC_STA_BUSYD0 | SDMMC_STA_DPSMACT)) {
+      return Result::Busy;
+    }
+    startCommand(55, _rca, R_SHORT);
+    _phase = Phase::RiApp42;
+    return Result::Busy;
+  case Phase::RiApp42:
+  case Phase::RiAcmd42:
+  case Phase::RiApp6:
+    r = pollResponse();
+    if (r != Result::Ok) {
+      return r;
+    }
+    if (_phase == Phase::RiApp42) {
+      startCommand(42, 0, R_SHORT);   // card detect pull-up off D3
+      _phase = Phase::RiAcmd42;
+    } else if (_phase == Phase::RiAcmd42) {
+      startCommand(55, _rca, R_SHORT);
+      _phase = Phase::RiApp6;
+    } else {
+      startCommand(6, 2, R_SHORT);    // 4-bit bus
+      _phase = Phase::RiAcmd6;
+    }
+    return Result::Busy;
+  case Phase::RiAcmd6:
+    r = pollResponse();
+    if (r != Result::Ok) {
+      return r;
+    }
+    setClock(_bus_hz, true);
+    _data_done = false;   // CMD0 may have destroyed data being programmed
+    _reinits++;
+    return recovered();
+  default:
+    return Result::Ok;
+  }
+}
+
 #if defined(SDBLOCK_FAULT_INJECTION)
-void SDBlockSDMMC::injectFault(Result r, uint32_t at_block, bool after_data)
+void SDBlockSDMMC::injectFault(Result r, uint32_t at_block, bool after_data, bool reset_card)
 {
   _inject = r;
   _inject_block = at_block;
   _inject_after_data = after_data;
+  _inject_reset = reset_card && after_data;
 }
 #endif
 
@@ -801,6 +990,17 @@ SDBlockDevice::Result SDBlockSDMMC::step()
         _inject_block >= _blocks_written && _inject_block < _blocks_written + _chunk_n) {
       const Result f = _inject;
       _inject = Result::Ok;
+      if (_inject_reset) {
+        // A real reset of the card (test only; waits): the command under
+        // way and the card's busy over (the CMD register is not taken while
+        // the command path is active), then CMD0.
+        const uint32_t t0 = micros();
+        while ((SDMMC1->STA & (SDMMC_STA_CPSMACT | SDMMC_STA_BUSYD0 | SDMMC_STA_DPSMACT)) &&
+               micros() - t0 < BUSY_TIMEOUT_US) {
+        }
+        startCommand(0, 0, R_NONE);
+        (void)waitResponse(true);
+      }
       return streamFault(f);
     }
 #endif

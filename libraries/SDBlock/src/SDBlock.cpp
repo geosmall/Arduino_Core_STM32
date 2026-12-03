@@ -270,6 +270,21 @@ SDBlockSPI::Result SDBlockSPI::pollBusy()
       _blocks_written == _inject_block + 1) {
     const Result f = _inject;
     _inject = Result::Ok;
+    if (_inject_reset) {
+      // A real reset of the card (test only; waits): its busy over, the
+      // stream stopped, CMD0.
+      waitReady(BUSY_TIMEOUT_US);
+      if (_cmd25) {
+        const uint8_t stop = TOKEN_STOP;
+        txOnly(&stop, 1);
+        xchg(0xFF);
+        waitReady(BUSY_TIMEOUT_US);
+        _cmd25 = false;
+      }
+      deselect();
+      (void)command(0, 0);
+      deselect();
+    }
     return f;   // as if the busy after that block ran past the limit
   }
 #endif
@@ -322,10 +337,14 @@ SDBlockSPI::Result SDBlockSPI::begin(uint32_t clock_hz)
   _high_speed = false;
   _rec = Rec::None;
   _cmd25 = false;
+  _reinit = false;
+  _unconfirmed = false;
+  _bus_hz = clock_hz;
   _xfer_faulted = false;
   _resend = false;
   _failures = 0;
   _recoveries = 0;
+  _reinits = 0;
   _lost_blocks = 0;
   _last_stream_fault = Result::Ok;
 #if defined(SDBLOCK_FAULT_INJECTION)
@@ -630,12 +649,23 @@ SDBlockSPI::Result SDBlockSPI::streamFault(Result r)
 {
   _last_stream_fault = r;
   _xfer_faulted = true;
+  if (_rec != Rec::None) {
+    _reinit = true;   // stop and ask failed (or a re-init did): re-initialise
+  }
   if (++_failures >= MAX_STREAM_FAILURES) {
     return setFault(r);
   }
   _card_busy = false;
-  setRec(Rec::WaitReady);
+  setRec(_reinit ? Rec::RiClock : Rec::WaitReady);
   return Result::Busy;
+}
+
+// Chip select cycled: the card ends the command before and releases its
+// data out line (one byte with chip select high).
+void SDBlockSPI::reselect()
+{
+  deselect();
+  select();
 }
 
 void SDBlockSPI::setRec(Rec next)
@@ -645,12 +675,12 @@ void SDBlockSPI::setRec(Rec next)
 }
 
 // A command frame to send one byte per cmdStep(): NCR byte, command,
-// argument, CRC (checked only for CMD0 and CMD8, which recovery does not send).
-void SDBlockSPI::cmdStart(uint8_t idx, uint32_t arg)
+// argument, CRC (checked only for CMD0 and CMD8 until CMD59; 0x01 otherwise).
+void SDBlockSPI::cmdStart(uint8_t idx, uint32_t arg, uint8_t crc)
 {
   const uint8_t frame[sizeof(_cmd_frame)] = {0xFF, uint8_t(0x40 | idx), uint8_t(arg >> 24),
                                              uint8_t(arg >> 16), uint8_t(arg >> 8), uint8_t(arg),
-                                             0x01};
+                                             crc};
   memcpy(_cmd_frame, frame, sizeof(_cmd_frame));
   _cmd_pos = 0;
   _cmd_polls = 0;
@@ -727,9 +757,10 @@ SDBlockSPI::Result SDBlockSPI::recoveryStep()
     return Result::Busy;
   case Rec::StatusByte: {
     const uint8_t status = xchg(0xFF);
-    if (!_resend && _blocks_written > 0 && (status & STATUS_WRITE_ERRORS)) {
+    if (_unconfirmed && (status & STATUS_WRITE_ERRORS)) {
       _lost_blocks++;   // the block the card took before its busy
     }
+    _unconfirmed = false;
     const uint32_t left = _stream_count - _blocks_written;
     if (_state == State::Idle || left == 0) {
       // Already closed, or nothing left to write: the stream stays closed,
@@ -739,6 +770,7 @@ SDBlockSPI::Result SDBlockSPI::recoveryStep()
         _in_stream = false;
       }
       _rec = Rec::None;
+      _reinit = false;
       _recoveries++;
       return Result::Ok;
     }
@@ -774,8 +806,187 @@ SDBlockSPI::Result SDBlockSPI::recoveryStep()
     _off = 0;    // a block submitted (the faulted one, or the next) starts over
     _resend = false;
     _rec = Rec::None;
+    _reinit = false;
     _recoveries++;
     return Result::Ok;
+  default:
+    return reinitStep();
+  }
+}
+
+// One re-initialisation step (see SDBlock.h, RE-INITIALISATION): one byte,
+// two when chip select is cycled. A failure is another stream fault.
+SDBlockSPI::Result SDBlockSPI::reinitStep()
+{
+  Result r;
+  switch (_rec) {
+  case Rec::RiClock:
+    setClock(INIT_CLOCK_HZ);
+    _cs_port->BSRR = _cs_mask;   // chip select high
+    _cmd25 = false;              // CMD0 ends any stream the card was in
+    _ri_k = 0;
+    setRec(Rec::RiClocks);
+    return Result::Busy;
+  case Rec::RiClocks:
+    xchg(0xFF);
+    if (++_ri_k < 10) {          // 80 clocks, chip select high
+      return Result::Busy;
+    }
+    select();
+    cmdStart(0, 0, 0x95);
+    setRec(Rec::RiCmd0);
+    return Result::Busy;
+  case Rec::RiCmd0:
+    r = cmdStep();
+    if (r == Result::Busy) {
+      return r;
+    }
+    if (r != Result::Ok || _last_r1 != R1_IDLE) {
+      return streamFault(Result::NoCard);
+    }
+    reselect();
+    cmdStart(8, 0x1AA, 0x87);
+    setRec(Rec::RiCmd8);
+    return Result::Busy;
+  case Rec::RiCmd8:
+  case Rec::RiCmd58:
+    r = cmdStep();
+    if (r == Result::Busy) {
+      return r;
+    }
+    if (r != Result::Ok || _last_r1 != (_rec == Rec::RiCmd8 ? R1_IDLE : 0)) {
+      return streamFault(Result::CommandError);
+    }
+    _ri_k = 0;
+    setRec(_rec == Rec::RiCmd8 ? Rec::RiR7 : Rec::RiOcr);
+    return Result::Busy;
+  case Rec::RiR7:
+  case Rec::RiOcr:
+    _ri_buf[_ri_k] = xchg(0xFF);
+    if (++_ri_k < sizeof(_ri_buf)) {
+      return Result::Busy;
+    }
+    if (_rec == Rec::RiR7) {
+      if ((_ri_buf[2] & 0x0F) != 0x01 || _ri_buf[3] != 0xAA) {
+        return streamFault(Result::UnsupportedCard);
+      }
+      _ri_t0 = millis();
+      reselect();
+      cmdStart(55, 0);
+      setRec(Rec::RiApp);
+      return Result::Busy;
+    }
+    if (!(_ri_buf[0] & 0x40)) {
+      return streamFault(Result::UnsupportedCard);   // CCS = 0
+    }
+    deselect();
+    setClock(_bus_hz < MAX_CLOCK_HZ ? _bus_hz : MAX_CLOCK_HZ);
+    if (_high_speed) {
+      _ri_cmd6 = 0;
+      select();
+      cmdStart(6, 0x00FFFFF1u);   // check function: high speed
+      setRec(Rec::RiCmd6);
+    } else {
+      setRec(Rec::RiDone);
+    }
+    return Result::Busy;
+  case Rec::RiApp:
+  case Rec::RiAcmd41:
+    r = cmdStep();
+    if (r == Result::Busy) {
+      return r;
+    }
+    if (r != Result::Ok || _last_r1 > R1_IDLE) {
+      return streamFault(Result::CommandError);
+    }
+    if (_rec == Rec::RiApp) {
+      cmdStart(41, 1UL << 30);   // HCS
+      setRec(Rec::RiAcmd41);
+    } else if (_last_r1 == R1_IDLE) {
+      if (millis() - _ri_t0 > INIT_TIMEOUT_MS) {
+        return streamFault(Result::Timeout);
+      }
+      reselect();
+      cmdStart(55, 0);
+      setRec(Rec::RiApp);
+    } else {
+      reselect();
+      cmdStart(58, 0);
+      setRec(Rec::RiCmd58);
+    }
+    return Result::Busy;
+  case Rec::RiCmd6:
+    r = cmdStep();
+    if (r == Result::Busy) {
+      return r;
+    }
+    if (r != Result::Ok || _last_r1 != 0) {
+      return streamFault(Result::CommandError);
+    }
+    setRec(Rec::RiToken);
+    return Result::Busy;
+  case Rec::RiToken: {
+    const uint8_t t = xchg(0xFF);
+    if (t == 0xFF) {
+      return Result::Busy;   // bounded by the step's time
+    }
+    if (t != TOKEN_SINGLE) {
+      return streamFault(Result::ReadError);
+    }
+    _ri_k = 0;
+    setRec(Rec::RiData);
+    return Result::Busy;
+  }
+  case Rec::RiData: {
+    // 64 status bytes and 2 CRC bytes; byte 16 holds group 1's result.
+    const uint8_t b = xchg(0xFF);
+    if (_ri_k == 16) {
+      _ri_buf[0] = b;
+    }
+    if (++_ri_k < 66) {
+      return Result::Busy;
+    }
+    deselect();
+    if ((_ri_buf[0] & 0x0F) != 1) {
+      return streamFault(Result::CommandError);
+    }
+    if (_ri_cmd6 == 0) {
+      _ri_cmd6 = 1;
+      select();
+      cmdStart(6, 0x80FFFFF1u);   // switch to high speed
+      setRec(Rec::RiCmd6);
+      return Result::Busy;
+    }
+    setRec(Rec::RiGap);
+    return Result::Busy;
+  }
+  case Rec::RiGap:
+    xchg(0xFF);   // the new mode holds 8 clocks after the status block
+    setClock(_bus_hz < HIGH_SPEED_CLOCK_HZ ? _bus_hz : HIGH_SPEED_CLOCK_HZ);
+    setRec(Rec::RiDone);
+    return Result::Busy;
+  case Rec::RiDone: {
+    _reinits++;
+    if (_unconfirmed) {
+      _lost_blocks++;   // CMD0 may have destroyed it before it was programmed
+      _unconfirmed = false;
+    }
+    select();
+    const uint32_t left = _stream_count - _blocks_written;
+    if (_state == State::Idle || left == 0) {
+      if (_state == State::Idle) {
+        deselect();
+        _in_stream = false;
+      }
+      _rec = Rec::None;
+      _reinit = false;
+      _recoveries++;
+      return Result::Ok;
+    }
+    cmdStart(55, 0);
+    setRec(Rec::App);
+    return Result::Busy;
+  }
   default:
     _rec = Rec::None;
     return Result::Ok;
@@ -783,11 +994,12 @@ SDBlockSPI::Result SDBlockSPI::recoveryStep()
 }
 
 #if defined(SDBLOCK_FAULT_INJECTION)
-void SDBlockSPI::injectFault(Result r, uint32_t at_block, bool after_data)
+void SDBlockSPI::injectFault(Result r, uint32_t at_block, bool after_data, bool reset_card)
 {
   _inject = r;
   _inject_block = at_block;
   _inject_after_data = after_data;
+  _inject_reset = reset_card && after_data;
 }
 #endif
 
@@ -877,6 +1089,7 @@ SDBlockSPI::Result SDBlockSPI::step()
   r = pollBusy();
   if (r == Result::Timeout && _fault == Result::Ok) {
     _resend = false;   // the card took the block before its busy
+    _unconfirmed = _state != State::Idle && _blocks_written > 0;
     return streamFault(r);
   }
   if (r != Result::Ok) {

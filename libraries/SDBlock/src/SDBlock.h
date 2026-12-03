@@ -44,8 +44,16 @@
  * by STREAM_BUSY_TIMEOUT_US, each command by its R1 window. A block whose
  * data response was rejected is in the buffer and is sent again; a block
  * whose data response was accepted (a fault in its busy) is not, and counts
- * as lost if the status byte reports a write error. A card that reports
- * itself idle (reset) fails the recovery: re-initialising it is a later step.
+ * as lost if the status byte reports a write error.
+ *
+ * RE-INITIALISATION. A recovery that fails (a step past its time, no R1, an
+ * error), or a card that reports itself idle, makes the next recovery
+ * re-initialise the card as begin() does, one byte per step at the 400 kHz
+ * init clock: 80 clocks with chip select high, CMD0, CMD8, ACMD41 until
+ * ready (up to 1 s), CMD58; then the stream clock, with CMD6 again (its
+ * 64-byte status a byte per step) if the card ran in high-speed mode; then
+ * the reopen as above. CMD0 may destroy data being programmed (SD spec 4.3):
+ * a block the card took and had not confirmed counts as lost.
  *
  * Only whole blocks are written: streamClose() is refused with a block
  * partly sent or submitted and not sent; the caller pads its last block.
@@ -151,15 +159,19 @@ public:
   Result lastStreamFault() const override { return _last_stream_fault; }
   uint32_t lostBlocks() const override { return _lost_blocks; }
   bool recovering() const override { return _rec != Rec::None; }
+  uint32_t reinits() const override { return _reinits; }
 #if defined(SDBLOCK_FAULT_INJECTION)
-  void injectFault(Result r, uint32_t at_block, bool after_data) override;
+  void injectFault(Result r, uint32_t at_block, bool after_data,
+                   bool reset_card = false) override;
 #endif
 
 private:
   // Recovery steps (see RECOVERY), one bounded action per step().
   enum class Rec : uint8_t {
     None, WaitReady, StopToken, StopGap, StopBusy, Reselect, Status, StatusByte,
-    App, Count, Open, OpenGap
+    App, Count, Open, OpenGap,
+    RiClock, RiClocks, RiCmd0, RiCmd8, RiR7, RiApp, RiAcmd41, RiCmd58, RiOcr,
+    RiCmd6, RiToken, RiData, RiGap, RiDone
   };
   enum class State : uint8_t { Idle, Streaming, Closing };
 
@@ -181,7 +193,9 @@ private:
   Result streamFault(Result r);
   Result recoveryStep();
   void setRec(Rec next);
-  void cmdStart(uint8_t idx, uint32_t arg);
+  void cmdStart(uint8_t idx, uint32_t arg, uint8_t crc = 0x01);
+  Result reinitStep();
+  void reselect();
   Result cmdStep();
 
   SPIClass _spi;
@@ -220,8 +234,16 @@ private:
   bool _resend = false;         // the faulted block is still in _buf
   uint32_t _failures = 0;       // stream faults in a row
   uint32_t _recoveries = 0;
+  uint32_t _reinits = 0;
   uint32_t _lost_blocks = 0;
   Result _last_stream_fault = Result::Ok;
+  bool _reinit = false;         // the next recovery re-initialises the card
+  bool _unconfirmed = false;    // the card took the last block, programming not confirmed
+  uint32_t _bus_hz = 0;         // the clock begin() was asked for
+  uint32_t _ri_t0 = 0;          // ACMD41 loop start (ms)
+  uint8_t _ri_k = 0;            // bytes or attempts counted in a re-init step
+  uint8_t _ri_cmd6 = 0;         // CMD6 round (check, then switch)
+  uint8_t _ri_buf[4] = {};
   uint8_t _cmd_frame[7] = {};   // a command sent one byte per step
   uint8_t _cmd_pos = 0;
   uint8_t _cmd_polls = 0;
@@ -229,6 +251,7 @@ private:
   Result _inject = Result::Ok;
   uint32_t _inject_block = 0;
   bool _inject_after_data = false;
+  bool _inject_reset = false;
 #endif
 
   // Placed by the back end; any CPU-reachable RAM suits polled SPI.

@@ -127,12 +127,18 @@ public:
   virtual uint32_t lostBlocks() const = 0;
   // A recovery is under way.
   virtual bool recovering() const = 0;
+  // Recoveries that re-initialised the card, since begin().
+  virtual uint32_t reinits() const = 0;
 
 #if defined(SDBLOCK_FAULT_INJECTION)
   // Acts as if a stream fault r happened in the transfer of block at_block
   // (counted from the stream's start): before the card took its data, or
-  // (after_data) in the card's busy after it. One fault per call.
-  virtual void injectFault(Result r, uint32_t at_block, bool after_data) = 0;
+  // (after_data) in the card's busy after it. With reset_card (after_data
+  // only) the card is really reset first (its busy waited out, any CMD25
+  // stopped, CMD0, waiting calls), so the recovery meets a card that must
+  // be initialised again. One fault per call.
+  virtual void injectFault(Result r, uint32_t at_block, bool after_data,
+                           bool reset_card = false) = 0;
 #endif
 
 protected:

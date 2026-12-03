@@ -29,10 +29,19 @@
  * ends the IDMA and the data path) and set up again, then one step each:
  * CMD12 (refused by a card already out of the write: either way is fine),
  * its busy, CMD13 (its status read and cleared), CMD13 until the card is in
- * the transfer state and ready. Each phase is timed as a write phase. A chunk
- * whose data did not end (no DATAEND) is then sent again from the buffer,
- * which holds it until it is on the card; a chunk whose data ended is not,
- * and if the first CMD13 reports a write error its blocks count as lost.
+ * the transfer state and ready. Each phase is timed as a write phase. The
+ * buffer holds a chunk until it is on the card, so a chunk is sent again
+ * unless its data ended (DATAEND) and no programming error was reported
+ * since, in its own CMD12/CMD13 responses or the recovery's first CMD13 (SD
+ * spec 4.3 and 4.10.1). lostBlocks() stays 0 on this back end.
+ *
+ * RE-INITIALISATION. A recovery that fails (a phase past its time, no
+ * answer, an error), or a card that reports itself idle, ready, ident or
+ * standby, makes the next recovery re-initialise the card, one command phase
+ * per step as begin() does: 400 kHz 1-bit, CMD0, CMD8, ACMD41 until ready (up
+ * to 1 s), CMD2, CMD3 (a new RCA), CMD7, ACMD42, ACMD6, then the stream
+ * clock 4-bit. CMD0 may destroy data being programmed (SD spec 4.3), so the
+ * chunk is then sent again.
  *
  * BUFFER. SDMMC1's IDMA reaches AXI SRAM and not DTCM or the D2/D3 SRAMs, so
  * the object must be in AXI SRAM (the .bss of the H743 linker scripts);
@@ -99,8 +108,10 @@ public:
   Result lastStreamFault() const override { return _last_stream_fault; }
   uint32_t lostBlocks() const override { return _lost_blocks; }
   bool recovering() const override { return _phase >= Phase::RecPower; }
+  uint32_t reinits() const override { return _reinits; }
 #if defined(SDBLOCK_FAULT_INJECTION)
-  void injectFault(Result r, uint32_t at_block, bool after_data) override;
+  void injectFault(Result r, uint32_t at_block, bool after_data,
+                   bool reset_card = false) override;
 #endif
 
 private:
@@ -108,7 +119,9 @@ private:
   // Phase of the chunk under way, then the phases of a recovery.
   enum class Phase : uint8_t {
     None, App, PreErase, Write, StopResp, StopBusy, Status,
-    RecPower, RecStop, RecStopBusy, RecClear, RecStatus
+    RecPower, RecStop, RecStopBusy, RecClear, RecStatus,
+    RiPower, RiCmd0, RiCmd0Wait, RiCmd8, RiApp41, RiAcmd41, RiCmd2, RiCmd3, RiCmd7, RiCmd7Busy,
+    RiApp42, RiAcmd42, RiApp6, RiAcmd6
   };
 
   Result checkUsable(bool allow_stream) const;
@@ -126,6 +139,8 @@ private:
   void startWrite();
   Result advance();
   Result advanceRecovery();
+  Result advanceReinit();
+  Result recovered();
   Result advanceTimed(uint32_t timeout_us);
   Result streamFault(Result r);
 
@@ -158,13 +173,18 @@ private:
   bool _chunk_faulted = false;  // a stream fault in this transfer of the chunk
   uint32_t _failures = 0;       // stream faults in a row
   uint32_t _recoveries = 0;
+  uint32_t _reinits = 0;
   uint32_t _lost_blocks = 0;
   uint32_t _clear_r1 = 0;       // R1 of the recovery's first CMD13
+  bool _reinit = false;         // the next recovery re-initialises the card
+  uint32_t _bus_hz = 0;         // the clock begin() was asked for
+  uint32_t _ri_t0 = 0;          // ACMD41 loop start (ms)
   Result _last_stream_fault = Result::Ok;
 #if defined(SDBLOCK_FAULT_INJECTION)
   Result _inject = Result::Ok;
   uint32_t _inject_block = 0;
   bool _inject_after_data = false;
+  bool _inject_reset = false;
 #endif
 
   // Whole cache lines, so maintenance touches nothing else.
