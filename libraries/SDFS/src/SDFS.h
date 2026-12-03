@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <FS.h>
 #include <SDBlock.h>
+#include "sdfs_diskio.h"
 #include "SDFSConfig.h"
 #include "fatfs/ff.h"
 
@@ -137,6 +138,9 @@ public:
     const char* getMediaName();
 
     SDBlockDevice *card() const { return _card; }
+    // The last card call under FatFs that failed (FatFs reports only
+    // FR_DISK_ERR): operation, card result, LBA and count.
+    const SDFSDiskError &lastDiskError() const { return sdfs_diskio_last_error(); }
 
 private:
     SDBlockDevice *_card = nullptr;

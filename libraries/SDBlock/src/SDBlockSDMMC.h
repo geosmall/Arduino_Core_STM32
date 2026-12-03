@@ -38,6 +38,9 @@
 #define SDBLOCK_HAS_SDMMC 1
 
 class SDBlockSDMMC final : public SDBlockDevice {
+  // tests/SDBlock_Host marks the device ready without begin() (host build).
+  friend struct SDBlockHostAccess;
+
 public:
   static constexpr uint32_t MAX_CHUNK_BLOCKS = 16;
   static constexpr uint32_t INIT_CLOCK_HZ = 400000;

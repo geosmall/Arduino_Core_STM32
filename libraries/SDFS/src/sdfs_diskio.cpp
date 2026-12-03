@@ -8,6 +8,26 @@
 #include "fatfs/diskio.h"
 
 static SDBlockDevice *s_card = nullptr;
+static SDFSDiskError s_error;
+
+const SDFSDiskError &sdfs_diskio_last_error()
+{
+  return s_error;
+}
+
+// RES_OK, or RES_ERROR with the card's result recorded.
+static DRESULT done(char op, SDBlockDevice::Result r, uint32_t lba, uint32_t count)
+{
+  if (r == SDBlockDevice::Result::Ok) {
+    return RES_OK;
+  }
+  s_error.op = op;
+  s_error.result = r;
+  s_error.lba = lba;
+  s_error.count = count;
+  s_error.failures++;
+  return RES_ERROR;
+}
 
 void sdfs_diskio_attach(SDBlockDevice *card)
 {
@@ -41,7 +61,7 @@ DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
   if (!usable(pdrv)) {
     return RES_NOTRDY;
   }
-  return s_card->readBlocks(sector, buff, count) == SDBlockDevice::Result::Ok ? RES_OK : RES_ERROR;
+  return done('R', s_card->readBlocks(sector, buff, count), uint32_t(sector), count);
 }
 
 DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
@@ -49,7 +69,7 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
   if (!usable(pdrv)) {
     return RES_NOTRDY;
   }
-  return s_card->writeBlocks(sector, buff, count) == SDBlockDevice::Result::Ok ? RES_OK : RES_ERROR;
+  return done('W', s_card->writeBlocks(sector, buff, count), uint32_t(sector), count);
 }
 
 DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
@@ -59,7 +79,7 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
   }
   switch (cmd) {
     case CTRL_SYNC:
-      return s_card->sync(SDBlockDevice::BUSY_TIMEOUT_US) == SDBlockDevice::Result::Ok ? RES_OK : RES_ERROR;
+      return done('S', s_card->sync(SDBlockDevice::BUSY_TIMEOUT_US), 0, 0);
     case GET_SECTOR_COUNT:
       *(LBA_t *)buff = s_card->blockCount();
       return RES_OK;
