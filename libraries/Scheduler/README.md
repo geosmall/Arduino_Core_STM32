@@ -29,13 +29,14 @@ control loop holds its period.
 
 **What it does.** Once a REALTIME task is overdue — its period has elapsed
 since it last ran — it is selected ahead of every other ready task, whatever
-their dynamic priority (`src/scheduler.c:295-302`). A REALTIME task therefore
+their dynamic priority (`src/scheduler.c:402-409`). A REALTIME task therefore
 never loses a turn to a busy lower-priority task, and never starves.
 
-**What it does not do.** This scheduler is cooperative and has no fit check:
+**What it does not do.** This scheduler is cooperative and, unless built with
+the fit check (below), has no admission test:
 
 - **No preemption.** The selected task is called and runs to completion
-  (`src/scheduler.c:332`). Nothing interrupts it.
+  (`src/scheduler.c:478`). Nothing interrupts it.
 - **No admission test.** Per-task execution times *are* measured
   (`averageExecutionTime`, `maxExecutionTime`), but they are recorded after a
   task returns and are never consulted before dispatch. A task is never held
@@ -58,12 +59,13 @@ single execution of any other task, not by priority. So:
   `maxExecutionTime` per task. The sum of your REALTIME task and the worst
   other task must fit the period.
 
-> Betaflight's scheduler *does* have the admission test this one lacks: it
-> learns each task's execution time and runs a task only if it fits before the
-> next gyro tick. Task designs copied from Betaflight that rely on that test
-> are not safe here.
+> Betaflight's scheduler has an admission test, the fit check: it learns each
+> task's execution time and runs a task only if it fits before the next gyro
+> tick. This library carries a port of it, compiled in only on request (see
+> "Fit check" below). Without it, task designs copied from Betaflight that rely
+> on that test are not safe here.
 
-**A note on the source comment.** `src/scheduler.c:296` reads "realtime tasks
+**A note on the source comment.** `src/scheduler.c:403` reads "realtime tasks
 take absolute priority". That is upstream INav's own wording, kept verbatim so
 this library stays syncable (see "Major Changes from INav Scheduler"); it
 describes selection order, not a timing guarantee. Prefer this section.
@@ -103,7 +105,74 @@ This library adapts the INav scheduler for Arduino with minimal divergence to en
 
 INav defines all tasks in `scheduler.h` with `#ifdef USE_xxx` guards. Arduino users define tasks in a separate `task_list.h` file included before `<scheduler.h>`. This allows custom task sets without modifying library code.
 
-See source file headers for complete change documentation (10 locations in scheduler.h, 11 in scheduler.c).
+See source file headers for complete change documentation (13 locations in scheduler.h, 16 in scheduler.c).
+
+## Fit check (optional, Betaflight's)
+
+Betaflight's fit check (Betaflight `src/main/scheduler/scheduler.c`, ported at
+`f97bdbcf5`) is compiled in only when `SCHEDULER_FIT_CHECK` is defined for the
+**whole build**, library included. In the Arduino IDE or arduino-cli, put it in
+a `build_opt.h` in the sketch folder (it reaches every compile, core and
+libraries too):
+
+```
+-DSCHEDULER_FIT_CHECK
+```
+
+After adding or editing `build_opt.h`, rebuild from a clean sketch cache (the
+cache does not track it). A `#define` in the sketch reaches only the sketch:
+calls to the functions below then fail to link, while a sketch that calls none
+of them builds and runs **without** the fit check. In CMake builds, add it with
+`target_compile_definitions` on the target that compiles `scheduler.c`.
+
+Without the macro, `scheduler()` compiles to the same code as before the port.
+The two fields the fit check adds to `cfTask_t` (below) are there in every
+build, so library and sketch always agree on its layout.
+
+Compiled in, the fit check is on from start-up; `schedulerSetFitCheck(false)`
+turns it off at run time (for comparisons), and the scheduler then selects
+tasks exactly as INav's (`tests/Scheduler_Host` in the workspace compares
+both builds with the pre-port scheduler task by task).
+
+With it on, while a REALTIME task is enabled:
+
+- **Estimate.** Each task's run time is learned: a longer run raises the
+  estimate at once, shorter runs lower it by 1/128 us per run
+  (`TASK_EXEC_TIME_SHIFT`). `TASK_EXEC_TIME_CLAMP_US` (default 0, no cap) caps a
+  single sample. A task that knows its next run time can say so from inside
+  its task function with `schedulerSetNextStateTime(us)`.
+- **Selection.** A non-REALTIME task is a candidate only if its estimate plus
+  the time the selection itself takes plus a guard is less than the time left
+  before the next REALTIME deadline (the earliest `lastExecutedAt +
+  desiredPeriod` of the enabled REALTIME tasks). The guard adapts between 3
+  and 6 us (`TASK_GUARD_MARGIN_*`) from how close tasks end to their estimate.
+  Within 2 us of the deadline (`CHECK_GUARD_MARGIN_US`) no other task is
+  considered.
+- **Recheck.** The chosen task is checked again with the time measured after
+  selection, and started only if it fits, or if this is the first
+  `scheduler()` call after a REALTIME task ran (the most time a frame offers).
+- **Long tasks are not starved.** A task that does not fit is still a
+  candidate every 8th `scheduler()` call (`SCHED_TASK_DEFER_MASK`); if it then
+  fails the recheck and is more than one period overdue, its estimate is cut
+  by 10 % (`TASK_AGE_EXPEDITE_SCALE`). So a task longer than the free time in a
+  frame still runs, once its estimate has been cut enough to appear to fit,
+  and **then delays the REALTIME task**. The fit check protects the REALTIME
+  task only from tasks that can fit. Keep every task shorter than the frame's
+  free time; check `maxExecutionTime`.
+- **Never deferred.** Set `.fitCheckNeverDefer = true` in a task's entry to make
+  it a candidate on every call, as Betaflight does for its serial task. It is
+  still started only if it fits or at the first opportunity after a REALTIME
+  task.
+
+```cpp
+cfTasks[TASK_SERIAL].fitCheckNeverDefer = true;   // or in the table entry
+schedulerInit(cfTasks, TASK_COUNT);               // fit check on (SCHEDULER_FIT_CHECK build)
+```
+
+Not ported (they depend on Betaflight's own tasks and gyro): gyro
+synchronisation and the wait before the gyro tick, the RX and OSD expedite
+counters, `schedulerIgnoreTaskExecTime()`. The estimates are reset with the
+other statistics by `schedulerResetTaskStatistics()`.
 
 ## Quick Start
 
@@ -211,6 +280,10 @@ void loop() {
 | `getTaskInfo(taskId, &info)` | Get task statistics |
 | `getTaskDeltaTime(taskId)` | Get time since last execution |
 | `schedulerResetTaskStatistics(taskId)` | Reset task statistics |
+| `schedulerSetFitCheck(bool)` | `SCHEDULER_FIT_CHECK` builds: fit check off or on at run time (on from start-up; see "Fit check") |
+| `schedulerFitCheckEnabled()` | `SCHEDULER_FIT_CHECK` builds: whether the fit check is on |
+| `schedulerSetNextStateTime(us)` | `SCHEDULER_FIT_CHECK` builds, from a task function: the run time of its next run, for the estimate |
+| `schedulerGetNextStateTime()` | `SCHEDULER_FIT_CHECK` builds, from a task function: its current estimate, us |
 | `getCheckFuncInfo(&info)` | Get checkFunc statistics (for event-driven tasks) |
 
 ### Task Limit

@@ -21,17 +21,21 @@
  *   File: src/main/scheduler/scheduler.h
  *   Version: 9.0.0 (January 2025)
  *
- * ARDUINO: Changes from INav original (10 locations):
- *   1. Line ~35: Replace common/time.h with inline type definitions (timeDelta_t, timeUs_t, timeMs_t)
- *   2. Line ~51: Add SCHEDULER_DELAY_LIMIT constant (from INav config)
- *   3. Line ~55: Add SCHEDULER_MAX_TASKS for library array sizing (TASK_COUNT unavailable at compile)
- *   4. Line ~62: Utility macros MAX, MIN (UNUSED now in core, commented out here)
- *   5. Line ~108: Add #ifndef SCHEDULER_TASK_LIST_DEFINED guard for user task enum
- *   6. Line ~115: Define TASK_NONE/TASK_SELF as macros (fixed values 254/255 for library compatibility)
- *   7. Line ~140: Replace extern cfTasks[TASK_COUNT] with pointer passed to schedulerInit()
- *   8. Line ~144: Add extern "C" guards for C++ compatibility
- *   9. Line ~158: schedulerInit() accepts tasks array pointer and taskCount (INav uses void parameter)
- *  10. Line ~173: Add SCHEDULER_TASK_SYSTEM_INIT convenience macro
+ * ARDUINO: Changes from INav original (13 locations):
+ *   1. Line ~43: Replace common/time.h with inline type definitions (timeDelta_t, timeUs_t, timeMs_t)
+ *   2. Line ~59: Add SCHEDULER_DELAY_LIMIT constant (from INav config)
+ *   3. Line ~62: Add SCHEDULER_MAX_TASKS for library array sizing (TASK_COUNT unavailable at compile)
+ *   4. Line ~68: Utility macros MAX, MIN (UNUSED now in core, commented out here)
+ *   5. Line ~143: Add #ifndef SCHEDULER_TASK_LIST_DEFINED guard for user task enum
+ *   6. Line ~151: Define TASK_NONE/TASK_SELF as macros (fixed values 254/255 for library compatibility)
+ *   7. Line ~181: Replace extern cfTasks[TASK_COUNT] with pointer passed to schedulerInit()
+ *   8. Line ~188: Add extern "C" guards for C++ compatibility
+ *   9. Line ~200: schedulerInit() accepts tasks array pointer and taskCount (INav uses void parameter)
+ *  10. Line ~229: Add SCHEDULER_TASK_SYSTEM_INIT convenience macro
+ *  11. Line ~84: Betaflight fit check constants (scheduler.h, Betaflight f97bdbcf5)
+ *  12. Line ~177: cfTask_t gains fitCheckNeverDefer and anticipatedExecutionTime (appended)
+ *  13. Line ~205: Fit check API (SCHEDULER_FIT_CHECK builds): schedulerSetFitCheck(), schedulerSetNextStateTime(),
+ *      schedulerGetNextStateTime()
  */
 
 #pragma once
@@ -75,6 +79,32 @@ typedef uint32_t timeMs_t;        // millisecond time
 #ifndef MIN
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #endif
+
+//=============================================================================
+// ARDUINO: Betaflight fit check constants (Betaflight src/main/scheduler/scheduler.h)
+// Used only in a build with SCHEDULER_FIT_CHECK defined (see schedulerSetFitCheck()).
+//=============================================================================
+#define SCHED_TASK_DEFER_MASK           0x07 // Scheduler loop count is masked with this and when 0 long running tasks are processed
+
+#define TASK_GUARD_MARGIN_MIN_US        3   // Add an amount to the estimate of a task duration
+#define TASK_GUARD_MARGIN_MAX_US        6
+#define TASK_GUARD_MARGIN_DOWN_STEP     50  // Fraction of a us to reduce task guard margin
+#define TASK_GUARD_MARGIN_UP_STEP       1   // Fraction of a us to increase task guard margin
+
+#define CHECK_GUARD_MARGIN_US           2   // Add a margin to the amount of time allowed for a check function to run
+
+// Some tasks have occasional peaks in execution time so normal moving average duration estimation doesn't work
+// Decay the estimated max task duration by 1/(1 << TASK_EXEC_TIME_SHIFT) on every invocation
+#define TASK_EXEC_TIME_SHIFT            7
+
+// Cap a single measured execution time when updating a task's anticipated
+// duration, 0 = no cap.
+#ifndef TASK_EXEC_TIME_CLAMP_US
+#define TASK_EXEC_TIME_CLAMP_US         0
+#endif
+
+#define TASK_AGE_EXPEDITE_COUNT         1    // Make aged tasks more schedulable
+#define TASK_AGE_EXPEDITE_SCALE         0.9f // By scaling their expected execution time
 
 //=============================================================================
 // INav Scheduler Types and API
@@ -140,6 +170,12 @@ typedef struct {
     timeUs_t movingSumExecutionTime;  // moving sum over 32 samples
     timeUs_t maxExecutionTime;
     timeUs_t totalExecutionTime;    // total time consumed by task since boot
+
+    /* ARDUINO: Betaflight fit check, used only with SCHEDULER_FIT_CHECK. Present in
+     * every build, so the layout cannot differ between library and sketch; appended
+     * so existing task tables keep their layout. */
+    bool fitCheckNeverDefer;            // config: always a candidate, as Betaflight's TASK_SERIAL
+    uint32_t anticipatedExecutionTime;  // fixed point expectation of next execution time (us << TASK_EXEC_TIME_SHIFT)
 } cfTask_t;
 
 // ARDUINO: Task array passed to schedulerInit() and stored internally
@@ -165,6 +201,19 @@ bool schedulerInit(cfTask_t* tasks, uint8_t taskCount);
 void scheduler(void);
 void taskSystem(timeUs_t currentTimeUs);
 void taskRunRealtimeCallbacks(timeUs_t currentTimeUs);
+
+// ARDUINO: Betaflight's fit check (Betaflight src/main/scheduler/scheduler.c): a
+// non-REALTIME task is started only if its anticipated execution time plus a guard
+// fits before the next REALTIME deadline. Compiled in, and on from start-up, only
+// when SCHEDULER_FIT_CHECK is defined for the whole build (the sketch's build_opt.h:
+// -DSCHEDULER_FIT_CHECK), library included. Defined for the sketch alone, calls to
+// these functions fail to link.
+#ifdef SCHEDULER_FIT_CHECK
+void schedulerSetFitCheck(bool enabled);   // run-time off/on, for comparisons
+bool schedulerFitCheckEnabled(void);
+void schedulerSetNextStateTime(timeDelta_t nextStateTime);
+timeDelta_t schedulerGetNextStateTime(void);
+#endif
 
 #ifdef __cplusplus
 }
