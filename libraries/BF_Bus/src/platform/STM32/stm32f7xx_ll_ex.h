@@ -20,7 +20,7 @@
 
 #pragma once
 
-#include "stm32f7xx.h"
+#include "stm32_def.h" // ARDUINO: was stm32f7xx.h; also serves the F4, whose DMA streams are the F7's
 #include "common/utils.h"
 
 #define DMA_STREAM_MASK 0xFFU

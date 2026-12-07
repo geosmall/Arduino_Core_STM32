@@ -118,6 +118,7 @@ enum rcc_reg {
     RCC_APB2,
     RCC_APB1,
     RCC_AHB1,
+    RCC_AHB2, // ARDUINO: rcc_stm32.c's HAL path, compiled here on the F4, has an AHB2 case; the F4 has AHB2ENR/AHB2RSTR
 #endif
 };
 

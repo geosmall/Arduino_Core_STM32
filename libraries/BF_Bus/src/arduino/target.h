@@ -21,7 +21,8 @@
 #ifdef SPI3
 #define USE_SPI_DEVICE_3
 #endif
-#ifdef SPI4
+// The F411's SPI4 and SPI5 are left out, as in Betaflight's F4 SPIDEV_COUNT (3)
+#if defined(SPI4) && SPIDEV_COUNT > 3
 #define USE_SPI_DEVICE_4
 #endif
 

@@ -77,6 +77,10 @@ static BDMA_RAM uint8_t bdmaRxBuffer[SPI_BDMA_BUFFER_SIZE];
 #define IS_DTCM(p) (((uint32_t)p & 0xffff0000) == 0x20000000)
 #elif defined(STM32G4)
 #define IS_CCM(p) ((((uint32_t)p & 0xffff8000) == 0x10000000) || (((uint32_t)p & 0xffff8000) == 0x20018000))
+#elif defined(STM32F4)
+// ARDUINO: F4 branch, from Betaflight's F4 driver bus_spi_stdperiph.c:29-30
+// STM32F405 can't DMA to/from FASTRAM (CCM SRAM)
+#define IS_CCM(p) (((uint32_t)p & 0xffff0000) == 0x10000000)
 #elif defined(STM32H5)
 // H5 has no DTCM/CCM restrictions for DMA
 #define IS_DTCM(p) (0)
@@ -111,6 +115,16 @@ static uint32_t spiDivisorToBRbits(const SPI_TypeDef *instance, uint16_t divisor
     if (instance == SPI2 || instance == SPI3) {
         divisor /= 2; // Safe for divisor == 0 or 1
     }
+#elif defined(STM32F4)
+    // ARDUINO: F4 branch, from bus_spi_stdperiph.c:59-66
+    // SPI2 and SPI3 are on APB1/AHB1 which PCLK is half that of APB2/AHB2.
+#if defined(STM32F410xx) || defined(STM32F411xE)
+    UNUSED(instance);
+#else
+    if (instance == SPI2 || instance == SPI3) {
+        divisor /= 2; // Safe for divisor == 0 or 1
+    }
+#endif
 #else
     // On the G4 and H7 processors the SPI busses are all derived from the same base frequency
     UNUSED(instance);
@@ -173,7 +187,9 @@ void spiInitDevice(spiDevice_e device)
     LL_SPI_SetFIFOThreshold(dev, LL_SPI_FIFO_TH_01DATA);
     LL_SPI_Init(dev, &defaultInit);
 #else
+#if !defined(STM32F4) // ARDUINO: the F4 SPI has no RX FIFO (bus_spi_stdperiph.c sets none)
     LL_SPI_SetRxFIFOThreshold(dev, SPI_RXFIFO_THRESHOLD_QF);
+#endif
 
     LL_SPI_Init(dev, &defaultInit);
     LL_SPI_Enable(dev);
@@ -331,6 +347,22 @@ FAST_CODE bool spiInternalReadWriteBufPolled(spiResource_t *spiInstance, const u
     while (!LL_SPI_IsActiveFlag_EOT(instance));
     LL_SPI_ClearFlag_TXTF(instance);
     LL_SPI_Disable(instance);
+#elif defined(STM32F4)
+    /* ARDUINO: F4 branch, bus_spi_stdperiph.c:151-169 in LL calls. The F7 loop
+     * below moves two bytes per 16-bit DR access through the F7 SPI's data
+     * packing (FRXTH); the F4 SPI has no packing and would send one byte of each.
+     */
+    while (len--) {
+        uint8_t b = txData ? *(txData++) : 0xFF;
+        while (!LL_SPI_IsActiveFlag_TXE(instance));
+        LL_SPI_TransmitData8(instance, b);
+
+        while (!LL_SPI_IsActiveFlag_RXNE(instance));
+        b = LL_SPI_ReceiveData8(instance);
+        if (rxData) {
+            *(rxData++) = b;
+        }
+    }
 #else
     // set 16-bit transfer
     CLEAR_BIT(instance->CR2, SPI_RXFIFO_THRESHOLD);
@@ -937,6 +969,14 @@ FAST_CODE void spiSequenceStart(const extDevice_t *dev)
         if ((checkSegment->u.buffers.txData) &&
             // CCM can't be accessed by DMA1/2 on the G4
             IS_CCM(checkSegment->u.buffers.txData)) {
+            dmaSafe = false;
+            break;
+        }
+#elif defined(STM32F4)
+        // ARDUINO: F4 branch, from bus_spi_stdperiph.c:369-374
+        // Check that any there are no attempts to DMA to/from CCD SRAM
+        if (((checkSegment->u.buffers.rxData) && IS_CCM(checkSegment->u.buffers.rxData)) ||
+            ((checkSegment->u.buffers.txData) && IS_CCM(checkSegment->u.buffers.txData))) {
             dmaSafe = false;
             break;
         }

@@ -33,7 +33,7 @@ ioTag_t bfBusIoTag(PinName pin)
     return DEFIO_TAG_MAKE(STM_PORT(pin), STM_PIN(pin));
 }
 
-// Betaflight bus_spi_pinconfig.c, STM32F7 spiHardware[] .rcc entries
+// Betaflight bus_spi_pinconfig.c, STM32F4 and STM32F7 spiHardware[] .rcc entries (the same on both)
 static rccPeriphTag_t spiRcc(const SPI_TypeDef *instance)
 {
 #ifdef SPI1

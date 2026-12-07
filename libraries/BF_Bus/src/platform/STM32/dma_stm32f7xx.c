@@ -26,7 +26,7 @@
 
 // ARDUINO: common/printf.h dropped with dmaGetDisplayName()
 
-#ifdef USE_DMA
+#if defined(USE_DMA) && defined(STM32F7) // ARDUINO: every family's file is compiled here
 
 #include "drivers/nvic.h"
 #include "drivers/dma_impl.h"

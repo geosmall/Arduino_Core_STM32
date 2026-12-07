@@ -39,7 +39,9 @@ const struct ioPortDef_s ioPortDefs[] = {
     { RCC_AHB1(GPIOC) },
     { RCC_AHB1(GPIOD) },
     { RCC_AHB1(GPIOE) },
+#ifdef GPIOF // ARDUINO: the F411's device header has no GPIOF (Betaflight's merged F4 header defines it)
     { RCC_AHB1(GPIOF) },
+#endif
 };
 #elif defined(STM32F7)
 const struct ioPortDef_s ioPortDefs[] = {
@@ -309,7 +311,7 @@ void IOConfigGPIOAF(IO_t io, ioConfig_t cfg, uint8_t af)
     }
 }
 
-#elif defined(STM32F7)
+#elif defined(STM32F7) || defined(STM32F4) // ARDUINO: F4 too; its branch below calls the Standard Peripheral Library
 
 void IOConfigGPIO(IO_t io, ioConfig_t cfg)
 {

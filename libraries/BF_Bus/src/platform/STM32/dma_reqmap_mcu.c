@@ -965,9 +965,11 @@ static dmaChannelSpec_t dmaChannelSpec[MAX_PERIPHERAL_DMA_OPTIONS] = {
 
 #elif defined(STM32F4) || defined(STM32F7)
 
-#if defined(STM32F4)
-#define DMA(d, s, c) { DMA_CODE(d, s, c), (dmaResource_t *)DMA ## d ## _Stream ## s, DMA_Channel_ ## c }
-#elif defined(STM32F7)
+/* ARDUINO: the F4 uses the F7 line. Betaflight's F4 line names the Standard
+ * Peripheral Library's DMA_Channel_n; HAL's DMA_CHANNEL_n is the same CHSEL
+ * value (n << 25) on both families.
+ */
+#if defined(STM32F4) || defined(STM32F7)
 #define DMA(d, s, c) { DMA_CODE(d, s, c), (dmaResource_t *)DMA ## d ## _Stream ## s, DMA_CHANNEL_ ## c }
 #endif
 
