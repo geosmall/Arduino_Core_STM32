@@ -128,6 +128,13 @@ SECTIONS
   {
     . = ALIGN(4);
     _sdata = .;        /* create a global symbol at data start */
+    /* DTCM data first: RAM starts in DTCM, which the D cache does not cover
+     * and DMA reaches (Betaflight's FAST_DATA, used for DMA buffers on F7) */
+    _sfastram_data = .;
+    *(.fastram_data)
+    *(.fastram_data*)
+    . = ALIGN(4);
+    _efastram_data = .;
     *(.data)           /* .data sections */
     *(.data*)          /* .data* sections */
     *(.RamFunc)        /* .RamFunc sections */
@@ -140,11 +147,19 @@ SECTIONS
 
   /* Uninitialized data section into "RAM" Ram type memory */
   . = ALIGN(4);
-  .bss :
+  /* NOLOAD: GCC emits .fastram_bss (not named .bss*) as PROGBITS, which would
+   * otherwise make .bss a loaded section stored in flash */
+  .bss (NOLOAD) :
   {
     /* This is used by the startup in order to initialize the .bss section */
     _sbss = .;         /* define a global symbol at bss start */
     __bss_start__ = _sbss;
+    /* DTCM data first, as in .data above */
+    _sfastram_bss = .;
+    *(.fastram_bss)
+    *(SORT_BY_ALIGNMENT(.fastram_bss*))
+    . = ALIGN(4);
+    _efastram_bss = .;
     *(.bss)
     *(.bss*)
     *(COMMON)
@@ -153,6 +168,9 @@ SECTIONS
     _ebss = .;         /* define a global symbol at bss end */
     __bss_end__ = _ebss;
   } >RAM
+
+  /* .fastram_data/.fastram_bss must lie inside DTCM (128K from 0x20000000) */
+  ASSERT(_efastram_bss <= 0x20000000 + 128K, "fastram (DTCM) data overflows DTCM")
 
   /* User_heap_stack section, used to check that there is enough "RAM" Ram  type memory left */
   ._user_heap_stack :
