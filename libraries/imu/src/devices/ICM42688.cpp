@@ -132,6 +132,23 @@ static uint8_t odrLUT[ODR_CONFIG_COUNT] = {
     [ODR_CONFIG_1K] = 6,
 };
 
+// ODR field code for a rate in Hz (GYRO_CONFIG0/ACCEL_CONFIG0 bits 3:0,
+// datasheet DS-000347 section 5.6); 0 (reserved) for an unsupported rate.
+// 8k-1k from odrLUT (Betaflight's); 200 Hz, which Betaflight does not use,
+// from the datasheet (BALANCED's accelerometer rate)
+static constexpr uint8_t ICM426XX_ODR_200HZ = 0x07;
+
+static uint8_t odrCode(uint16_t odr_hz) {
+    switch (odr_hz) {
+    case 8000: return odrLUT[ODR_CONFIG_8K];
+    case 4000: return odrLUT[ODR_CONFIG_4K];
+    case 2000: return odrLUT[ODR_CONFIG_2K];
+    case 1000: return odrLUT[ODR_CONFIG_1K];
+    case 200:  return ICM426XX_ODR_200HZ;
+    default:   return 0;
+    }
+}
+
 // Possible gyro Anti-Alias Filter (AAF) cutoffs for ICM-42688P
 static aafConfig_t aafLUT42688[AAF_CONFIG_COUNT] = {
     [AAF_CONFIG_258HZ]  = {  6,   36, 10 },
@@ -160,8 +177,8 @@ static aafConfig_t aafLUT42605[AAF_CONFIG_COUNT] = {
  */
 struct ICM42688PresetConfig {
     // ODR Configuration
-    uint16_t gyro_odr_hz;      // 1k, 4k, or 8k
-    uint16_t accel_odr_hz;     // Always 1k
+    uint16_t gyro_odr_hz;      // 1k, 2k, 4k or 8k
+    uint16_t accel_odr_hz;     // 1k, or 200 (BALANCED)
 
     // FSR (always same per imu_hal.md)
     uint16_t gyro_fsr_dps;     // Always 2000
@@ -202,10 +219,14 @@ static const ICM42688PresetConfig ICM42688_PRESETS[] = {
     // Accel AAF 170Hz: delt=4, deltsqr=16, bitshift=11
     {4000, 1000, 2000, 16,  6,10,0x0024,  4,11,0x0010,  15,15, 1,1},
 
-    // BALANCED: 4kHz ODR, AAF 258/170Hz, UI code 15, 1st-order
+    // BALANCED: gyro 2kHz, accel 200Hz, AAF 258/170Hz, UI code 15, 1st-order
+    // The rates the flown dRehmFlight tunes were made at (Air75, Pavo Pico II):
+    // the same register values (GYRO_ODR 0x05, ACCEL_ODR 0x07) as before the
+    // ODR codes were corrected, when this entry asked for 4kHz/1kHz. Changing
+    // them changes flight behaviour and calls for re-tuning.
     // Gyro AAF 258Hz: delt=6, deltsqr=36, bitshift=10 (datasheet Table 15)
     // Accel AAF 170Hz: delt=4, deltsqr=16, bitshift=11
-    {4000, 1000, 2000, 16,  6,10,0x0024,  4,11,0x0010,  15,15, 1,1},
+    {2000, 200, 2000, 16,  6,10,0x0024,  4,11,0x0010,  15,15, 1,1},
 
     // ACRO: 8kHz ODR, AAF 303/170Hz, UI code 15, 1st-order
     // Gyro AAF 303Hz: delt=7, deltsqr=49, bitshift=10 (datasheet Table 15)
@@ -432,20 +453,10 @@ bool ICM42688::verifyConfiguration(ImuPreset preset) const {
     ICM42688* self = const_cast<ICM42688*>(this);
 
     // Expected ODR codes
-    uint8_t expected_gyro_odr, expected_accel_odr;
-    switch(cfg.gyro_odr_hz) {
-        case 8000: expected_gyro_odr = 0x03; break;
-        case 4000: expected_gyro_odr = 0x05; break;
-        case 2000: expected_gyro_odr = 0x06; break;
-        case 1000: expected_gyro_odr = 0x07; break;
-        default: return false;
-    }
-    switch(cfg.accel_odr_hz) {
-        case 8000: expected_accel_odr = 0x03; break;
-        case 4000: expected_accel_odr = 0x05; break;
-        case 2000: expected_accel_odr = 0x06; break;
-        case 1000: expected_accel_odr = 0x07; break;
-        default: return false;
+    const uint8_t expected_gyro_odr = odrCode(cfg.gyro_odr_hz);
+    const uint8_t expected_accel_odr = odrCode(cfg.accel_odr_hz);
+    if (expected_gyro_odr == 0 || expected_accel_odr == 0) {
+        return false;
     }
 
     // Expected FSR codes (always 0 for ±2000dps/±16g)
@@ -501,22 +512,15 @@ bool ICM42688::verifyConfiguration(ImuPreset preset) const {
 
 /**
  * @brief Set gyro output data rate (ODR)
- * @param odr_hz ODR in Hz (1000, 4000, or 8000)
+ * @param odr_hz ODR in Hz (8000, 4000, 2000, 1000 or 200)
  *
- * ODR encoding per imu_hal.md line 62:
- *   8kHz = 0x03 (NOT 0x04!)
- *   4kHz = 0x05 (NOT 0x04!)
- *   2kHz = 0x06
- *   1kHz = 0x07 (NOT 0x06!)
+ * ODR codes (datasheet DS-000347 section 5.6):
+ *   8kHz = 0x03, 4kHz = 0x04, 2kHz = 0x05, 1kHz = 0x06, 200Hz = 0x07
  */
 void ICM42688::setGyroODR(uint16_t odr_hz) {
-    uint8_t odr_code;
-    switch(odr_hz) {
-        case 8000: odr_code = 0x03; break;  // 8kHz
-        case 4000: odr_code = 0x05; break;  // 4kHz (NOT 0x04!)
-        case 2000: odr_code = 0x06; break;  // 2kHz
-        case 1000: odr_code = 0x07; break;  // 1kHz (NOT 0x06!)
-        default: return;  // Invalid ODR
+    const uint8_t odr_code = odrCode(odr_hz);
+    if (odr_code == 0) {
+        return;  // Invalid ODR
     }
 
     // Read-modify-write GYRO_CONFIG0 (preserve FSR bits[5:3])
@@ -528,16 +532,12 @@ void ICM42688::setGyroODR(uint16_t odr_hz) {
 
 /**
  * @brief Set accel output data rate (ODR)
- * @param odr_hz ODR in Hz (1000, 4000, or 8000)
+ * @param odr_hz ODR in Hz (8000, 4000, 2000, 1000 or 200)
  */
 void ICM42688::setAccelODR(uint16_t odr_hz) {
-    uint8_t odr_code;
-    switch(odr_hz) {
-        case 8000: odr_code = 0x03; break;  // 8kHz
-        case 4000: odr_code = 0x05; break;  // 4kHz
-        case 2000: odr_code = 0x06; break;  // 2kHz
-        case 1000: odr_code = 0x07; break;  // 1kHz
-        default: return;  // Invalid ODR
+    const uint8_t odr_code = odrCode(odr_hz);
+    if (odr_code == 0) {
+        return;  // Invalid ODR
     }
 
     // Read-modify-write ACCEL_CONFIG0 (preserve FSR bits[5:3])

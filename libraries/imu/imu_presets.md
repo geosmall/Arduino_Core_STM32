@@ -20,7 +20,7 @@ Choose one of these and you’ll get nearly the same “feel” regardless of IM
 | ------------ | --------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | **SAFE**     | Bring‑up, very noisy frames | Gyro/Acc ODR 1 k; AAF **126/84 Hz**; UI **code 1**, **2nd‑order**       | DLPF **98/94 Hz**, SR **1 k**                               | DLPF **92/92 Hz**, SR **1 k**                                              | DLPF **≈92/92 Hz**, SR **1 k**                                 |
 | **SMOOTH**   | Extra on‑chip smoothing     | Gyro ODR 4 k, Acc 1 k; AAF **213/126 Hz**; UI **code 1**, **2nd‑order** | DLPF **188/184 Hz**, SR **1 k**                             | DLPF **184/184 Hz**, SR **1 k**                                            | DLPF **≈176/184 Hz**, SR **1 k**                               |
-| **BALANCED** | Default for 2 k PID         | Gyro ODR 4 k; AAF **258/170 Hz**; UI **code 15**, **1st‑order**         | Gyro **DLPF=0**, **SMPLRT_DIV=1** → **4 k**; Acc **260 Hz** | **Wide 8 k** (DLPF=0), **read at 4 k in SW** (decimate ×2); Acc **184 Hz** | **Wide** gyro (bypass), **read at 4 k in SW**; Acc **≈184 Hz** |
+| **BALANCED** | Default for 2 k PID         | Gyro ODR 2 k, Acc 200 Hz; AAF **258/170 Hz**; UI **code 15**, **1st‑order**         | Gyro **DLPF=0**, **SMPLRT_DIV=1** → **4 k**; Acc **260 Hz** | **Wide 8 k** (DLPF=0), **read at 4 k in SW** (decimate ×2); Acc **184 Hz** | **Wide** gyro (bypass), **read at 4 k in SW**; Acc **≈184 Hz** |
 | **ACRO**     | Minimum phase               | Gyro ODR **8 k**; AAF **303/170 Hz**; UI **code 15**, **1st‑order**     | Gyro **8 k** (DLPF=0, DIV=0); Acc **260 Hz**                | **Wide 8 k** (DLPF=0), Acc **184/460 Hz**                                  | **Wide 8 k** (bypass), Acc **≈184/218 Hz**                     |
 
 > **Notes**
@@ -69,7 +69,7 @@ The divider **only** applies when the **DLPF path is engaged** (**`FCHOICE_B=00`
 
 * **SAFE** — Gyro/Acc ODR 1 k; **Gyro AAF 126 Hz** → `(4, 0x0010, 12)`; **Acc AAF 84 Hz** → `(3, 0x0009, 12)`; **UI code 1**, **2nd‑order**
 * **SMOOTH** — Gyro ODR 4 k; **213/126 Hz**; **UI code 1**, **2nd‑order**
-* **BALANCED** — Gyro ODR 4 k; **258/170 Hz**; **UI code 15**, **1st‑order** (low extra phase)
+* **BALANCED** — Gyro ODR 2 k, Acc 200 Hz (the flown tunes' rates); **258/170 Hz**; **UI code 15**, **1st‑order** (low extra phase)
 * **ACRO** — Gyro ODR **8 k**; **303/170 Hz**; **UI code 15**, **1st‑order**
 
 **Guardrails**

@@ -43,8 +43,11 @@ writeReg(BANK0, 0x4D, val);
 |--------|----------|-----------|---------------|----------------|----------|------------|
 | **SAFE** | 1 kHz | 1 kHz | 126 | 84 | 2nd | 1 |
 | **SMOOTH** | 4 kHz | 1 kHz | 213 | 126 | 2nd | 1 |
-| **BALANCED** | 4 kHz | 1 kHz | 258 | 170 | 1st | 15 |
+| **BALANCED** | 2 kHz | 200 Hz | 258 | 170 | 1st | 15 |
 | **ACRO** | 8 kHz | 1 kHz | 303 | 170 | 1st | 15 |
+
+BALANCED's ICM-426xx rates are the ones the flown dRehmFlight tunes were made at
+(Air75, Pavo Pico II); changing them changes flight behaviour and calls for re-tuning.
 
 **AAF register values:**
 
@@ -59,8 +62,8 @@ writeReg(BANK0, 0x4D, val);
 
 **Register locations:**
 - **ODR (BANK0):**
-  - GYRO_CONFIG0 (0x4F): GYRO_ODR bits[3:0] (0x06=1kHz, 0x05=4kHz, 0x04=8kHz)
-  - ACCEL_CONFIG0 (0x50): ACCEL_ODR bits[3:0] (0x06=1kHz)
+  - GYRO_CONFIG0 (0x4F): GYRO_ODR bits[3:0] (0x03=8kHz, 0x04=4kHz, 0x05=2kHz, 0x06=1kHz; DS-000347 §5.6)
+  - ACCEL_CONFIG0 (0x50): ACCEL_ODR bits[3:0] (same codes; 0x06=1kHz)
 - **Gyro AAF (BANK1):**
   - 0x0B (enable), 0x0C (DELT), 0x0D (DELTSQR[7:0]), 0x0E (BITSHIFT[7:4] + DELTSQR[11:8])
 - **Accel AAF (BANK2):**
@@ -347,7 +350,7 @@ const ImuConfig IMU_PRESETS[] = {
   {FILTER_SMOOTH, IMU_ICM42688P, 4000, 1000, 2000, 16,
    {5,11,0x0019, 4,12,0x0010, 1,1, 2,2}, {0,0,0}},
 
-  {FILTER_BALANCED, IMU_ICM42688P, 4000, 1000, 2000, 16,
+  {FILTER_BALANCED, IMU_ICM42688P, 2000, 200, 2000, 16,
    {6,10,0x0024, 4,11,0x0010, 15,15, 1,1}, {0,0,0}},
 
   {FILTER_ACRO, IMU_ICM42688P, 8000, 1000, 2000, 16,

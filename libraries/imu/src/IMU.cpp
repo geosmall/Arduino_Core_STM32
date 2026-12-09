@@ -57,10 +57,10 @@ IMU::Result IMU::Init(SPIClass& spi, Pin cs_pin, uint32_t setup_freq_hz, uint32_
     // 1. Try ICM-42688-P (best filter options, newest chip)
     driver_ = ICM42688::detect(device_bus_);
     if (driver_) {
-        // Apply default BALANCED preset
+        // Apply default BALANCED preset (ICM-426xx: gyro 2 kHz, accel 200 Hz)
         driver_->applyPreset(ImuPreset::FILTER_BALANCED);
-        gyro_odr_hz_ = 4000;
-        accel_odr_hz_ = 1000;
+        gyro_odr_hz_ = 2000;
+        accel_odr_hz_ = 200;
         goto detected;
     }
 
