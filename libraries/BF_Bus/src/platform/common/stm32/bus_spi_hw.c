@@ -180,8 +180,12 @@ uint16_t spiCalculateDivider(uint32_t freq)
 
 uint32_t spiCalculateClock(uint16_t spiClkDivisor)
 {
-#if defined(STM32F4) || defined(STM32G4) || defined(STM32F7) || defined(APM32F4)
+#if defined(STM32F4) || defined(STM32F7) || defined(APM32F4)
     uint32_t spiClk = SystemCoreClock / 2;
+#elif defined(STM32G4)
+    // ARDUINO: the G4 base clock of spiCalculateDivider() above, which
+    // Betaflight 3d9dcbc9b corrected there and left here at SystemCoreClock / 2
+    uint32_t spiClk = SystemCoreClock;
 #elif defined(STM32C5)
     // PCLK == SystemCoreClock on C5; see spiCalculateDivider() above.
     uint32_t spiClk = SystemCoreClock;
