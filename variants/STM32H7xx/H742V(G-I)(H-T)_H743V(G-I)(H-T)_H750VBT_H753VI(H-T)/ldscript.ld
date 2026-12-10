@@ -47,7 +47,8 @@ MEMORY
   FLASH (rx)     : ORIGIN = 0x8000000 + LD_FLASH_OFFSET, LENGTH = LD_MAX_SIZE - LD_FLASH_OFFSET
   RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 128K
   RAM_D1 (xrw)   : ORIGIN = 0x24000000, LENGTH = 512K
-  RAM_D2 (xrw)   : ORIGIN = 0x30000000, LENGTH = 288K
+  RAM_D2 (xrw)   : ORIGIN = 0x30000000, LENGTH = 256K  /* SRAM1 (128K) + SRAM2 (128K) */
+  RAM_D2_NC (xrw) : ORIGIN = 0x30040000, LENGTH = 32K  /* SRAM3, non-cached (MPU) for DMA */
   RAM_D3 (xrw)   : ORIGIN = 0x38000000, LENGTH = 64K
   ITCMRAM (xrw)  : ORIGIN = 0x00000000, LENGTH = 64K
 }
@@ -160,6 +161,37 @@ SECTIONS
     . = . + _Min_Stack_Size;
     . = ALIGN(8);
   } >RAM_D1
+
+  /* DMA_DATA (.dmaram_data, .dmaram_bss) of the libraries that use it (BF_Bus,
+     Betaflight's section names): in D2 SRAM3, which the core's MPU region keeps
+     out of the D cache (hw_config.c). hw_config_init() copies .dmaram_data from
+     flash and zeroes .dmaram_bss once that region is set. */
+  _sdmaram_idata = LOADADDR(.dmaram_data);
+  .dmaram_data :
+  {
+    . = ALIGN(32);
+    PROVIDE(dmaram_start = .);
+    _sdmaram = .;
+    _dmaram_start__ = _sdmaram;
+    _sdmaram_data = .;
+    *(.dmaram_data)
+    *(.dmaram_data*)
+    . = ALIGN(32);
+    _edmaram_data = .;
+  } >RAM_D2_NC AT> FLASH
+
+  .dmaram_bss (NOLOAD) :
+  {
+    . = ALIGN(32);
+    _sdmaram_bss = .;
+    *(.dmaram_bss)
+    *(SORT_BY_ALIGNMENT(.dmaram_bss*))
+    . = ALIGN(32);
+    _edmaram_bss = .;
+    PROVIDE(dmaram_end = .);
+    _edmaram = .;
+    _dmaram_end__ = _edmaram;
+  } >RAM_D2_NC
 
   /* Remove information from the standard libraries */
   /DISCARD/ :

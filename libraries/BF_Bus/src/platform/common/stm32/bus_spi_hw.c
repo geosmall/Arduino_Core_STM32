@@ -38,6 +38,8 @@
 // pg/bus_spi.h dropped: parameter groups are not ported. drivers/io.h, which
 // Betaflight's build gets through dshot.h, is included directly.
 #include "drivers/io.h"
+// ARDUINO: the core DMA registry index of a descriptor, for the G4 stream below
+#include "arduino/bf_dma.h"
 
 extern spiDevice_t spiDevice[SPIDEV_COUNT];
 extern busDevice_t spiBusDevice[SPIDEV_COUNT];
@@ -279,7 +281,13 @@ void spiInitBusDMA(void)
                 }
                 bus->dmaTx = dmaGetDescriptorByIdentifier(dmaTxIdentifier);
 #if defined(STM32F4) || defined(STM32F7) || defined(STM32G4) || defined(STM32H5) || defined(STM32C5) || defined(STM32H7) || defined(APM32F4) || defined(GD32F4) || defined(GD32H7)
+#if defined(STM32G4)
+                // ARDUINO: the LL channel from 0, as this core's G4 HAL (1.2.2) numbers them;
+                // DMA_DEVICE_INDEX() gives it from 1, as Betaflight's G4 HAL (1.0.0) does
+                bus->dmaTx->stream = bfDmaCoreStream(dmaTxIdentifier);
+#else
                 bus->dmaTx->stream = DMA_DEVICE_INDEX(dmaTxIdentifier);
+#endif
                 bus->dmaTx->channel = dmaTxChannelSpec->channel;
 #endif
 
@@ -318,7 +326,13 @@ void spiInitBusDMA(void)
                 }
                 bus->dmaRx = dmaGetDescriptorByIdentifier(dmaRxIdentifier);
 #if defined(STM32F4) || defined(STM32F7) || defined(STM32G4) || defined(STM32H5) || defined(STM32C5) || defined(STM32H7) || defined(APM32F4) || defined(GD32F4) || defined(GD32H7)
+#if defined(STM32G4)
+                // ARDUINO: the LL channel from 0, as this core's G4 HAL (1.2.2) numbers them;
+                // DMA_DEVICE_INDEX() gives it from 1, as Betaflight's G4 HAL (1.0.0) does
+                bus->dmaRx->stream = bfDmaCoreStream(dmaRxIdentifier);
+#else
                 bus->dmaRx->stream = DMA_DEVICE_INDEX(dmaRxIdentifier);
+#endif
                 bus->dmaRx->channel = dmaRxChannelSpec->channel;
 #endif
 

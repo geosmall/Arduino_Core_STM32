@@ -16,6 +16,7 @@
 
 #include "drivers/bus_spi_impl.h"
 #include "drivers/io_impl.h"
+#include "drivers/memprot.h"
 #include "platform/rcc.h"
 
 #include "stm32/PeripheralPins.h"
@@ -33,9 +34,41 @@ ioTag_t bfBusIoTag(PinName pin)
     return DEFIO_TAG_MAKE(STM_PORT(pin), STM_PIN(pin));
 }
 
-// Betaflight bus_spi_pinconfig.c, STM32F4 and STM32F7 spiHardware[] .rcc entries (the same on both)
+// Betaflight bus_spi_pinconfig.c, spiHardware[] .rcc entries (STM32F4 :60-96, STM32F7
+// :115-174, STM32H7 :197-277, STM32G4 :618-653)
 static rccPeriphTag_t spiRcc(const SPI_TypeDef *instance)
 {
+#if defined(STM32H7)
+    if (instance == SPI1) {
+        return RCC_APB2(SPI1);
+    }
+    if (instance == SPI2) {
+        return RCC_APB1L(SPI2);
+    }
+    if (instance == SPI3) {
+        return RCC_APB1L(SPI3);
+    }
+#ifdef SPI4
+    if (instance == SPI4) {
+        return RCC_APB2(SPI4);
+    }
+#endif
+#ifdef SPI5
+    if (instance == SPI5) {
+        return RCC_APB2(SPI5);
+    }
+#endif
+#elif defined(STM32G4)
+    if (instance == SPI1) {
+        return RCC_APB2(SPI1);
+    }
+    if (instance == SPI2) {
+        return RCC_APB11(SPI2);
+    }
+    if (instance == SPI3) {
+        return RCC_APB11(SPI3);
+    }
+#else // STM32F4, STM32F7
 #ifdef SPI1
     if (instance == SPI1) {
         return RCC_APB2(SPI1);
@@ -55,6 +88,7 @@ static rccPeriphTag_t spiRcc(const SPI_TypeDef *instance)
     if (instance == SPI4) {
         return RCC_APB2(SPI4);
     }
+#endif
 #endif
     return 0;
 }
@@ -79,22 +113,31 @@ static bool spiPin(PinName pin, SPI_TypeDef *instance, const PinMap *map, ioTag_
 // Defined by the core's F7 linker scripts with the DTCM sections DMA_DATA uses
 extern uint8_t _efastram_bss;
 #endif
+// On the H7, _dmaram_end__ (platform.h): defined by the core's H7 linker scripts
+// with the D2 SRAM3 sections DMA_DATA uses
 
 bool bfBusSpiInit(SPI_TypeDef *instance, PinName mosi, PinName miso, PinName sck)
 {
     static bool ioInitialised = false;
 
-#if defined(STM32F7)
-    /* Fail the link, not the transfers, on a linker script without the DTCM
-     * sections: there DMA_DATA would land in a section the startup code never
-     * initialises. The reference sits in code every user runs, so the linker
-     * cannot discard it.
+    /* Fail the link, not the transfers, on a linker script without the DMA_DATA
+     * sections (F7 DTCM, H7 D2 SRAM3): there DMA_DATA would land in a section the
+     * startup code never initialises. The reference sits in code every user
+     * runs, so the linker cannot discard it.
      */
+#if defined(STM32F7)
     __asm__ volatile ("" : : "r" (&_efastram_bss));
+#elif defined(STM32H7)
+    __asm__ volatile ("" : : "r" (&_dmaram_end__));
 #endif
 
     if (!ioInitialised) {
         IOInitGlobal();
+#if defined(STM32H7)
+        // As Betaflight does once its MPU is set (system_stm32h7xx.c:966); the core
+        // set the MPU in premain()
+        memProtResolveDmaRam();
+#endif
         ioInitialised = true;
     }
 

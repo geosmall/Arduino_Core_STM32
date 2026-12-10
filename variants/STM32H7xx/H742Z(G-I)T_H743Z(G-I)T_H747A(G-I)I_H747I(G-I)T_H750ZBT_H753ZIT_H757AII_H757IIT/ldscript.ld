@@ -168,6 +168,37 @@ SECTIONS
     . = ALIGN(4);
   } >RAM_D2_NC
 
+  /* DMA_DATA (.dmaram_data, .dmaram_bss) of the libraries that use it (BF_Bus,
+     Betaflight's section names): in D2 SRAM3, which the core's MPU region keeps
+     out of the D cache (hw_config.c). hw_config_init() copies .dmaram_data from
+     flash and zeroes .dmaram_bss once that region is set. */
+  _sdmaram_idata = LOADADDR(.dmaram_data);
+  .dmaram_data :
+  {
+    . = ALIGN(32);
+    PROVIDE(dmaram_start = .);
+    _sdmaram = .;
+    _dmaram_start__ = _sdmaram;
+    _sdmaram_data = .;
+    *(.dmaram_data)
+    *(.dmaram_data*)
+    . = ALIGN(32);
+    _edmaram_data = .;
+  } >RAM_D2_NC AT> FLASH
+
+  .dmaram_bss (NOLOAD) :
+  {
+    . = ALIGN(32);
+    _sdmaram_bss = .;
+    *(.dmaram_bss)
+    *(SORT_BY_ALIGNMENT(.dmaram_bss*))
+    . = ALIGN(32);
+    _edmaram_bss = .;
+    PROVIDE(dmaram_end = .);
+    _edmaram = .;
+    _dmaram_end__ = _edmaram;
+  } >RAM_D2_NC
+
   /* Remove information from the standard libraries */
   /DISCARD/ :
   {

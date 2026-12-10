@@ -5,8 +5,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Betaflight defines the DMA stream IRQ handlers itself and dispatches each to
- * its descriptor's callback (src/platform/STM32/dma_stm32f7xx.c, commit
- * f97bdbcf5). This core already defines every DMA stream handler and
+ * its descriptor's callback (src/platform/STM32/dma_stm32f7xx.c,
+ * dma_stm32g4xx.c, dma_stm32h7xx.c, commit f97bdbcf5). This core already defines every DMA stream handler and
  * dispatches through its own registry (cores/arduino/stm32/dma.c), shared by
  * the core's drivers, so Betaflight's handlers are not compiled. Here
  * dmaSetHandler() registers a trampoline with the core's dispatch that calls
@@ -22,10 +22,21 @@
 
 #include "stm32/dma.h"
 
-// Betaflight dma_stm32f7xx.c:81-84
+#include "arduino/bf_dma.h"
+
+// Betaflight dma_stm32f7xx.c:81-84, dma_stm32g4xx.c:80-85, dma_stm32h7xx.c:103-116
 static void enableDmaClock(int index)
 {
+#if defined(STM32H7)
+    /* No BDMA clock: the core's registry has no BDMA channels, so dmaAllocate()
+     * refuses them (drivers/dma.c) and no descriptor here is a BDMA one.
+     */
+#endif
     RCC_ClockCmd(dmaDescriptors[index].dma == DMA1 ? RCC_AHB1(DMA1) : RCC_AHB1(DMA2), ENABLE);
+#if defined(STM32G4)
+    // G4 has an independent enable bit for DMAMUX
+    RCC_ClockCmd(RCC_AHB1(DMAMUX1), ENABLE);
+#endif
 }
 
 static void dmaIrqTrampoline(void *context)
@@ -62,8 +73,9 @@ void dmaSetHandler(dmaIdentifier_e identifier, dmaCallbackHandlerFuncPtr callbac
     if (descriptor->resourceOwner.owner == OWNER_FREE) {
         return;
     }
-    dma_release(dma, descriptor->stream);
-    if (dma_set_handler(dma, descriptor->stream, dmaIrqTrampoline, descriptor) != 0) {
+    const uint32_t stream = bfDmaCoreStream(identifier);
+    dma_release(dma, stream);
+    if (dma_set_handler(dma, stream, dmaIrqTrampoline, descriptor) != 0) {
         return;
     }
 

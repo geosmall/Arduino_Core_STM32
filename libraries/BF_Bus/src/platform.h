@@ -37,19 +37,36 @@
 #ifndef STM32F4
 #define STM32F4
 #endif
+#elif defined(STM32G4xx)
+#ifndef STM32G4
+#define STM32G4
+#endif
+#elif defined(STM32H7xx)
+#ifndef STM32H7
+#define STM32H7
+#endif
 #else
 #error "BF_Bus: this MCU family is not ported yet"
 #endif
 
+#if defined(STM32F7) || defined(STM32F4)
 /* Betaflight's F7 LL helpers for the DMA streams; the F4 has the same DMA
  * stream controller, and bus_spi_ll.c (used here on the F4 as well, in place
  * of Betaflight's Standard Peripheral Library driver) calls them on both.
  */
 #include "platform/STM32/stm32f7xx_ll_ex.h"
+#elif defined(STM32G4)
+// Betaflight platform.h:40
+#include "platform/STM32/stm32g4xx_ll_ex.h"
+#elif defined(STM32H7)
+// Betaflight platform.h:62, 69: the BDMA's LL calls, then the H7's LL helpers
+#include "stm32yyxx_ll_bdma.h"
+#include "platform/STM32/stm32h7xx_ll_ex.h"
+#endif
 
-/* Betaflight platform.h:157-158 (F7). On the F4 Betaflight has one AF per bus
- * (SPI_TRAIT_AF_PORT, :173) for its Standard Peripheral Library driver;
- * bus_spi_ll.c programs an AF per pin, which the F4 supports as well.
+/* Betaflight platform.h:47, 83, 158 (G4, H7, F7). On the F4 Betaflight has
+ * one AF per bus (SPI_TRAIT_AF_PORT, :173) for its Standard Peripheral Library
+ * driver; bus_spi_ll.c programs an AF per pin, which the F4 supports as well.
  */
 #define SPI_TRAIT_AF_PIN 1
 
@@ -62,9 +79,7 @@
 #define USE_TIMER_AF
 #define PLATFORM_TRAIT_RCC 1
 
-#if defined(STM32F7) || defined(STM32F4)
-
-/* Betaflight platform.h:532-566 (the F7's HAL encoding). Betaflight's F4
+/* Betaflight platform.h:532-566 (the F7's, G4's and H7's HAL encoding). Betaflight's F4
  * encoding (:561-576) uses Standard Peripheral Library constants, which this
  * core does not have; the F4 GPIO registers are the F7's, so the F4 uses the
  * F7 encoding and io_stm32.c's F7 GPIO setup.
@@ -90,7 +105,7 @@
 #define IO_CONFIG_GET_OTYPE(cfg) (((cfg) >> 4) & 0x01)
 #define IO_CONFIG_GET_PULL(cfg)  (((cfg) >> 5) & 0x03)
 
-#if defined(STM32F7)
+#if defined(STM32F7) || defined(STM32G4) || defined(STM32H7)
 // Betaflight platform.h:607-613
 #define SPI_IO_SPEED            GPIO_SPEED_FREQ_VERY_HIGH
 #else
@@ -107,18 +122,32 @@
 #define SPI_IO_CS_CFG           IO_CONFIG(GPIO_MODE_OUTPUT_PP, SPI_IO_SPEED, GPIO_NOPULL)
 #define SPI_IO_CS_HIGH_CFG      IO_CONFIG(GPIO_MODE_INPUT, SPI_IO_SPEED, GPIO_PULLUP)
 
-// Betaflight platform.h:618-640, 649-654
-#if defined(STM32F7)
-#define SPIDEV_COUNT 4
-#define MAX_SPI_PIN_SEL 4
-#else
+// Betaflight platform.h:618-654
+#if defined(STM32F4)
 #define SPIDEV_COUNT 3
 #define MAX_SPI_PIN_SEL 2
+#elif defined(STM32F7)
+#define SPIDEV_COUNT 4
+#define MAX_SPI_PIN_SEL 4
+#elif defined(STM32G4)
+#define SPIDEV_COUNT 4
+#define MAX_SPI_PIN_SEL 2
+#else // STM32H7
+#define SPIDEV_COUNT 6
+#define MAX_SPI_PIN_SEL 5
 #endif
-#define USE_TX_IRQ_HANDLER
 
+#if defined(STM32F4) || defined(STM32F7)
+#define USE_TX_IRQ_HANDLER
+#endif
+
+#if defined(STM32H7)
+#define CHECK_SPI_RX_DATA_AVAILABLE(instance) LL_SPI_IsActiveFlag_RXWNE(instance)
+#define SPI_RX_DATA_REGISTER(base) ((base)->RXDR)
+#else
 #define CHECK_SPI_RX_DATA_AVAILABLE(instance) LL_SPI_IsActiveFlag_RXNE(instance)
 #define SPI_RX_DATA_REGISTER(base) ((base)->DR)
+#endif
 
 #if defined(STM32F7)
 /*
@@ -135,18 +164,60 @@
 #define DMA_DATA                    FAST_DATA
 #define STATIC_DMA_DATA_AUTO        static DMA_DATA
 
-#else // STM32F4
+#elif defined(STM32H7)
 
-/* Betaflight platform.h:454-459: no DMA_DATA section on the F4, which has no
- * cache. bus_spi_ll.c polls a buffer in CCM RAM, which DMA cannot reach.
+/*
+ * DMA buffers in the dmaram sections, as Betaflight has them on the H7
+ * (platform.h:466-469, 477-507). Betaflight links them into AXI SRAM and adds an
+ * MPU region over them; this core's H7 linker scripts place them in D2 SRAM3,
+ * which the core's MPU region keeps out of the D cache (hw_config.c), and fail
+ * the link if they do not fit there. isDmaramUncached() answers from what the
+ * MPU actually holds (memProtResolveDmaRam(), run by bfBusSpiInit()); until then
+ * every buffer gets cache maintenance.
+ */
+#define USE_DMA_RAM
+#define DMA_DATA_ZERO_INIT          __attribute__ ((section(".dmaram_bss"), aligned(32)))
+#define DMA_DATA                    __attribute__ ((section(".dmaram_data"), aligned(32)))
+#define STATIC_DMA_DATA_AUTO        static DMA_DATA
+
+/* Betaflight's BDMA bounce buffers (bus_spi_ll.c) are for SPI6, which is not
+ * enabled (arduino/target.h): they stay in ordinary RAM, unused.
+ */
+#define BDMA_RAM
+
+extern uint8_t _dmaram_start__;
+extern uint8_t _dmaram_end__;
+
+// Betaflight platform.h:499-508
+extern uint32_t dmaramUncachedBase;
+extern uint32_t dmaramUncachedLength;
+
+static inline bool isDmaramUncached(const void *addr, uint32_t len)
+{
+    const uint32_t offset = (uint32_t)addr - dmaramUncachedBase;
+
+    // The second test cannot underflow: the first has established offset < length
+    return (offset < dmaramUncachedLength) && (len <= dmaramUncachedLength - offset);
+}
+
+// Betaflight's DTCM data: the core's H7 linker scripts have no DTCM section
+#define FAST_DATA_ZERO_INIT
+#define FAST_DATA
+
+// Betaflight STM32H7.mk:126 (-DMAX_MPU_REGIONS=16)
+#define MAX_MPU_REGIONS 16
+
+#else // STM32F4, STM32G4
+
+/* Betaflight platform.h:454-459: no DMA_DATA section on the F4 or the G4. The
+ * F4 has no cache; bus_spi_ll.c polls a buffer in CCM RAM, which DMA cannot
+ * reach, on both.
  */
 #define DMA_DATA_ZERO_INIT
 #define DMA_DATA
 #define STATIC_DMA_DATA_AUTO        static
 
-#endif // STM32F7 / STM32F4
-
-#endif // STM32F7 || STM32F4
+#endif // STM32F7 / STM32H7 / STM32F4, STM32G4
 
 /*
  * Betaflight runs FAST_CODE from ITCM RAM on the F7 (platform.h:809-815,

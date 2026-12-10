@@ -143,6 +143,8 @@ static const dmaPeripheralMapping_t dmaPeripheralMapping[] = {
 #undef REQMAP_SGL
 #undef REQMAP_DIR
 
+// ARDUINO: the timer request map is compiled only with USE_TIMER, as on the other families
+#ifdef USE_TIMER
 #define TC(chan) DEF_TIM_CHANNEL(CH_ ## chan)
 
 #define REQMAP_TIM(tim, chan) { (timerResource_t *)tim, TC(chan), DMA_REQUEST_ ## tim ## _ ## chan }
@@ -184,6 +186,7 @@ static const dmaTimerMapping_t dmaTimerMapping[] = {
 
 #undef TC
 #undef REQMAP_TIM
+#endif // USE_TIMER
 
 #define DMA(d, c) { DMA_CODE(d, c, 0), (dmaResource_t *)DMA ## d ## _Channel ## c, 0 }
 
@@ -322,6 +325,8 @@ static const dmaPeripheralMapping_t dmaPeripheralMapping[] = {
 #undef REQMAP_SGL
 #undef REQMAP_DIR
 
+// ARDUINO: the timer request map is compiled only with USE_TIMER, as on the other families
+#ifdef USE_TIMER
 #define TC(chan) DEF_TIM_CHANNEL(CH_ ## chan)
 
 #define REQMAP_TIM(tim, chan) { (timerResource_t *)tim, TC(chan), DMA_REQUEST_ ## tim ## _ ## chan }
@@ -357,6 +362,7 @@ static const dmaTimerMapping_t dmaTimerMapping[] = {
 
 #undef TC
 #undef REQMAP_TIM
+#endif // USE_TIMER
 
 #define DMA(d, s) { DMA_CODE(d, s, 0), (dmaResource_t *)DMA ## d ## _Stream ## s, 0 }
 

@@ -21,15 +21,25 @@
 #ifdef SPI3
 #define USE_SPI_DEVICE_3
 #endif
-// The F411's SPI4 and SPI5 are left out, as in Betaflight's F4 SPIDEV_COUNT (3)
-#if defined(SPI4) && SPIDEV_COUNT > 3
+/* The F411's SPI4 and SPI5 are left out, as in Betaflight's F4 SPIDEV_COUNT (3);
+ * the G4's SPI4, as Betaflight's G4 pin table has SPI1-3 only
+ * (bus_spi_pinconfig.c:602-656).
+ */
+#if defined(SPI4) && SPIDEV_COUNT > 3 && !defined(STM32G4)
 #define USE_SPI_DEVICE_4
+#endif
+/* H7: SPI5 is on DMA1/2 like SPI1-4. SPI6 is left out: its DMA is the BDMA, which
+ * the core's DMA registry does not cover.
+ */
+#if defined(SPI5) && defined(STM32H7)
+#define USE_SPI_DEVICE_5
 #endif
 
 /*
  * GPIO ports with an IO record (Betaflight's ioRecs[], 12 bytes per pin).
- * Ports A-E cover every pin of the boards this library serves (the NERO and
- * the WMO are 64-pin parts, the MATEK H743 a 100-pin part). A pin on another
+ * Ports A-E cover every SPI and chip-select pin of the boards this library
+ * serves (the NERO, the WMO, the BetaFPV G473, the MATEK H743 and the HIL
+ * rigs' targets). A pin on another
  * port has no record: IOGetByTag() returns NULL and bfBusSpiInit() refuses it.
  */
 #define TARGET_IO_PORTA 0xffff

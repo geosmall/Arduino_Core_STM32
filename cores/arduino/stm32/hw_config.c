@@ -14,6 +14,7 @@
 #include "hw_config.h"
 #include "clock.h"
 #include "usbd_if.h"
+#include <string.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -52,6 +53,31 @@ static void MPU_Config_DMA_Region(void)
 
   HAL_MPU_ConfigRegion(&MPU_InitStruct);
   HAL_MPU_Enable(MPU_PRIVILEGED_DEFAULT);
+}
+
+/* DMA_DATA sections in D2 SRAM3 (.dmaram_data, .dmaram_bss; BF_Bus uses them).
+ * The startup code initialises only .data and .bss, so this copies .dmaram_data
+ * from flash and zeroes .dmaram_bss, after MPU_Config_DMA_Region() so the writes
+ * reach SRAM3 rather than the D cache. The symbols are weak: an H7 linker script
+ * without these sections leaves them undefined (0), and nothing is written.
+ */
+extern uint8_t _sdmaram_idata __attribute__((weak));
+extern uint8_t _sdmaram_data __attribute__((weak));
+extern uint8_t _edmaram_data __attribute__((weak));
+extern uint8_t _sdmaram_bss __attribute__((weak));
+extern uint8_t _edmaram_bss __attribute__((weak));
+
+static void initDmaramSections(void)
+{
+  const uintptr_t dataLen = (uintptr_t)&_edmaram_data - (uintptr_t)&_sdmaram_data;
+  const uintptr_t bssLen = (uintptr_t)&_edmaram_bss - (uintptr_t)&_sdmaram_bss;
+
+  if (dataLen) {
+    memcpy(&_sdmaram_data, &_sdmaram_idata, dataLen);
+  }
+  if (bssLen) {
+    memset(&_sdmaram_bss, 0, bssLen);
+  }
 }
 #endif /* STM32H7xx && HAL_DMA_MODULE_ENABLED */
 
@@ -102,6 +128,7 @@ void hw_config_init(void)
 #if defined(STM32H7xx) && defined(HAL_DMA_MODULE_ENABLED)
   /* Configure D2 SRAM3 as non-cached for DMA buffers */
   MPU_Config_DMA_Region();
+  initDmaramSections();
 #endif
 
   configHSECapacitorTuning();

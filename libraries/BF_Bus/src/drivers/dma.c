@@ -24,7 +24,9 @@
 #include "drivers/dma_impl.h"
 
 // ARDUINO: streams are claimed in the core's DMA registry, shared with its other users
+#include "platform/dma.h"
 #include "stm32/dma.h"
+#include "arduino/bf_dma.h"
 
 bool dmaAllocate(dmaIdentifier_e identifier, resourceOwner_e owner, uint8_t resourceIndex)
 {
@@ -39,9 +41,17 @@ bool dmaAllocate(dmaIdentifier_e identifier, resourceOwner_e owner, uint8_t reso
         return false;
     }
 
+#ifdef STM32H7
+    // ARDUINO: the core's registry covers DMA1 and DMA2 only, not the H7's BDMA,
+    // whose one SPI user (SPI6) is not enabled (arduino/target.h)
+    if (IS_BDMA_DESCRIPTOR(&dmaDescriptors[index])) {
+        return false;
+    }
+#endif
+
     // ARDUINO: the stream must also be free in the core's registry, where DShot,
     // UART and the other core drivers claim theirs
-    if (dma_claim((DMA_TypeDef *)dmaDescriptors[index].dma, dmaDescriptors[index].stream) != 0) {
+    if (dma_claim((DMA_TypeDef *)dmaDescriptors[index].dma, bfDmaCoreStream(identifier)) != 0) {
         return false;
     }
 
