@@ -32,7 +32,9 @@
 #define ICM20689_INT_ANYRD_2CLEAR   0x10  // INT_PIN_CFG: Clear on any read
 #define ICM20689_ACCEL_RST          0x02  // SIGNAL_PATH_RESET: Accel reset
 #define ICM20689_TEMP_RST           0x01  // SIGNAL_PATH_RESET: Temp reset
-#define ICM20689_I2C_IF_DIS         0x10  // USER_CTRL: Disable I2C interface
+#define ICM20689_I2C_IF_DIS         0x10  // USER_CTRL: Disable I2C interface (ICM-20689, ICM-20601)
+#define ICM20602_RA_I2C_IF          0x70  // I2C_IF (ICM-20602 DS-000176 section 9.40)
+#define ICM20602_I2C_IF_DIS         0x40  // I2C_IF bit 6: I2C slave off, SPI only
 
 // Timing constants (from ICM-20690 datasheet and MPU-6000 register map)
 #define ICM20689_CLKSEL_SETTLE_US   120   // Clock selection settle time (doubled for margin)
@@ -103,8 +105,14 @@ ICM206xx* ICM206xx::detect(DeviceBus* bus)
             case ICM20602_WHO_AM_I_CONST:  // 0x12
             case ICM20689_WHO_AM_I_CONST:  // 0x98
                 // Device recognized
-                // Disable I2C interface (SPI only)
-                bus->writeReg(MPU_RA_USER_CTRL, ICM20689_I2C_IF_DIS);
+                // Disable the I2C interface (SPI only). The ICM-20602 has it in
+                // I2C_IF bit 6; its USER_CTRL bit 4 is reserved (DS-000176
+                // sections 9.37, 9.40), so the USER_CTRL write is not for it.
+                if (whoAmI == ICM20602_WHO_AM_I_CONST) {
+                    bus->writeReg(ICM20602_RA_I2C_IF, ICM20602_I2C_IF_DIS);
+                } else {
+                    bus->writeReg(MPU_RA_USER_CTRL, ICM20689_I2C_IF_DIS);
+                }
 
                 // Reset signal paths (accel + temp)
                 bus->writeReg(MPU_RA_SIGNAL_PATH_RESET, ICM20689_ACCEL_RST | ICM20689_TEMP_RST);
