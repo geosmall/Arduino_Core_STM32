@@ -134,6 +134,26 @@ class SPIClass {
       return &(_spi.handle);
     }
 
+    // The peripheral and pins this bus was constructed with, for a library
+    // that drives the bus with its own driver instead of begin()/transfer().
+    // getInstance() is nullptr when the constructor named no peripheral.
+    SPI_TypeDef *getInstance(void) const
+    {
+      return _spi.spi;
+    }
+    PinName getMosi(void) const
+    {
+      return _spi.pin_mosi;
+    }
+    PinName getMiso(void) const
+    {
+      return _spi.pin_miso;
+    }
+    PinName getSclk(void) const
+    {
+      return _spi.pin_sclk;
+    }
+
   protected:
     // spi instance
     spi_t         _spi = {};

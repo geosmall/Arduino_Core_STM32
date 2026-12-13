@@ -6,12 +6,27 @@
 #include <array>
 #include <SPI.h>
 #include <Arduino.h>
-#include "bus/DeviceBusSPI.h"     // DeviceBusSPI for SPI communication
-#include "devices/DeviceBase.h"   // Base class with ImuPreset enum
-#include "devices/ICM42688.h"     // ICM-42688-P driver
-#include "devices/MPU6000.h"      // MPU-6000 driver
-#include "devices/MPU9250.h"      // MPU-9250/9255 driver
-#include "devices/ICM206xx.h"     // ICM-20601/20602/20689 driver
+#include <BF_Bus.h>
+
+/**
+ * @brief Gyroscope full-scale range (all supported chips)
+ */
+enum class GyroFSR : uint8_t {
+    DPS_250  = 0,   ///< ±250 degrees/sec
+    DPS_500  = 1,   ///< ±500 degrees/sec
+    DPS_1000 = 2,   ///< ±1000 degrees/sec
+    DPS_2000 = 3    ///< ±2000 degrees/sec
+};
+
+/**
+ * @brief Accelerometer full-scale range (all supported chips)
+ */
+enum class AccelFSR : uint8_t {
+    G_2  = 0,   ///< ±2g
+    G_4  = 1,   ///< ±4g
+    G_8  = 2,   ///< ±8g
+    G_16 = 3    ///< ±16g
+};
 
 /*
  * ============================================================
@@ -52,9 +67,12 @@
  */
 
 /**
- * @brief High-level C++ wrapper for InvenSense IMU sensors
- *        Currently supports ICM-42688-P, designed for easy extension
- *        to MPU-6000, MPU-9250, and other InvenSense parts.
+ * @brief InvenSense IMU on Betaflight's gyro drivers (BF_Bus)
+ *
+ * Detects and sets up ICM-42605/42688-P, IIM-42653, MPU-6000, MPU-9250/9255
+ * and ICM-20602/20608/20689 with Betaflight's drivers, reads them polled, and
+ * applies the library's presets and full-scale ranges. The ICM-20601 is
+ * detected but has no accelerometer driver, so Init() refuses it.
  */
 class IMU
 {
@@ -109,18 +127,20 @@ public:
     IMU();
 
     /**
-     * @brief Initialize the IMU hardware and driver with Arduino SPI.
-     * @param spi Reference to Arduino SPIClass instance
-     * @param cs_pin Chip select pin number
-     * @param setup_freq_hz SPI clock for chip detection, which every supported
-     *        chip must accept (1 MHz unless the board needs slower)
-     * @param max_freq_hz Cap on every IMU SPI clock for the board's wiring;
-     *        0 = no cap
+     * @brief Detect and set up the IMU, then apply Preset::BALANCED.
+     * @param spi The bus, constructed with its SPI instance and pins. Init()
+     *        takes the instance and pins from it and drives the bus with
+     *        BF_Bus: do not call spi.begin() for it.
+     * @param cs_pin Chip select pin
+     * @param setup_freq_hz Chip-detection clock: 0 or 1 MHz, the clock
+     *        Betaflight detects at; any other value is refused
+     * @param max_freq_hz Cap on the clock of every transfer after the chip's
+     *        set-up (register access and sensor reads), for a board's wiring;
+     *        0 = no cap. The set-up itself runs at the driver's clocks.
      * @return IMU::Result::OK on success, IMU::Result::ERR on failure.
      *
-     * Once the chip is known its driver sets its own clocks: ICM-42688-P
-     * 24 MHz; MPU-6000/MPU-9250 1 MHz for registers and 20 MHz for sensor
-     * data; ICM-206xx 8 MHz. Each is limited to max_freq_hz when set.
+     * The drivers' clocks: ICM-426xx 24 MHz; MPU-6000/MPU-9250 1 MHz for
+     * registers and 20 MHz for sensor data; ICM-206xx 8 MHz.
      */
     Result Init(SPIClass& spi, Pin cs_pin, uint32_t setup_freq_hz, uint32_t max_freq_hz);
 
@@ -140,9 +160,8 @@ public:
      * @brief Initialize with a 1 MHz setup clock and no clock cap.
      * @param spi Reference to Arduino SPIClass instance
      * @param cs_pin Chip select pin number
-     * @param spi_freq_hz Unused: the drivers set their own clocks. Kept so
-     *        existing callers compile; use Init(spi, BoardConfig::imu) to
-     *        apply a board's setup clock and clock cap.
+     * @param spi_freq_hz Unused: the drivers set their own clocks. Use
+     *        Init(spi, BoardConfig::imu) to apply a board's clock cap.
      * @return IMU::Result::OK on success, IMU::Result::ERR on failure.
      */
     Result Init(SPIClass& spi, Pin cs_pin, uint32_t spi_freq_hz);
@@ -154,7 +173,10 @@ public:
      *
      * Configures ODR, FSR, AAF filters, and UI filters per imu_hal.md specification.
      * All presets use ±2000dps/±16g FSR. BALANCED is recommended default.
-     * Works on all supported IMU chips.
+     * Output data rates (gyro/accel, Hz): ICM-426xx SAFE 1000/1000, SMOOTH
+     * 4000/1000, BALANCED 2000/200, ACRO 8000/1000; MPU-6000 1000/1000,
+     * 1000/1000, 4000/1000, 8000/1000; ICM-206xx and MPU-9250 1000/1000,
+     * 1000/1000, 8000/1000, 8000/1000.
      */
     Result ApplyPreset(Preset preset);
 
@@ -235,7 +257,10 @@ public:
      * @param reg Register address
      * @return Register value
      *
-     * For ICM-42688-P, reads from Bank 0 only.
+     * Raw access at the chip's register clock. On an ICM-426xx it reads the
+     * user bank selected (REG_BANK_SEL 0x76, bank 0 after Init() and every
+     * other call of this class); select another with WriteReg_Ex(0x76, bank)
+     * and select bank 0 again after.
      */
     uint8_t ReadReg_Ex(uint8_t reg);
 
@@ -245,7 +270,8 @@ public:
      * @param value Value to write
      * @return Result::OK on success
      *
-     * For ICM-42688-P, writes to Bank 0 only.
+     * Raw access at the chip's register clock, on the ICM-426xx user bank
+     * selected (see ReadReg_Ex()).
      */
     Result WriteReg_Ex(uint8_t reg, uint8_t value);
 
@@ -257,12 +283,11 @@ public:
      */
     Result WriteRegVerify_Ex(uint8_t reg, uint8_t value);
 
-    // Note: RunSelfTest() removed - major FC stacks (Betaflight, iNav, ArduPilot, PX4)
-    // skip self-test at startup. Use WHO_AM_I + gyro bias calibration instead.
-    // See MIGRATION_PLAN.md "Self-Test Decision" section.
+    // No self-test: Betaflight, INAV, ArduPilot and PX4 skip it at startup.
+    // Use WHO_AM_I and gyro bias calibration instead.
 
     /**
-     * @brief Read Acc/Gyro data direct from registers (bypassing transport read for speed).
+     * @brief Read accel and gyro data, polled (Betaflight's reads: accel, then gyro).
      * @param buf filled with Accel X Y Z followed by Gyro X Y Z
      * @return 0 on success, negative error code on failure.
      */
@@ -278,63 +303,22 @@ public:
     int getMotion6(int16_t* ax, int16_t* ay, int16_t* az,
                    int16_t* gx, int16_t* gy, int16_t* gz);
 
-    // Note: ReadDataFromFifo() and SetSensorEventCallback() removed.
-    // FIFO support eliminated in Phase 2 migration - use ReadIMU6() for polling.
-    // See MIGRATION_PLAN.md for rationale.
+    // No FIFO: read with ReadIMU6() or getMotion6().
 
 private:
-    // IMU data sizes (6 bytes accel + 6 bytes gyro)
-    static constexpr uint32_t ACCEL_DATA_SIZE = 6;
-    static constexpr uint32_t GYRO_DATA_SIZE = 6;
-    static constexpr uint32_t NUM_DATA_BYTES = (ACCEL_DATA_SIZE + GYRO_DATA_SIZE);
+    // Write the preset (write) or only record what Init() applied, then
+    // record its rates and sensitivities
+    Result ApplyPresetRecord(Preset preset, bool write);
 
-    // Register addresses for direct SPI access
-    static constexpr uint8_t REG_ACCEL_DATA_X0 = 0x1F;  // ICM426xx ACCEL_DATA_X0_UI
-
-    /**
-     * @brief IMU driver instance (polymorphic - ICM42688, MPU6000, MPU9250, or ICM206xx)
-     */
-    DeviceBase* driver_ = nullptr;
-
-    /**
-     * @brief DeviceBus for SPI communication (used by driver)
-     */
-    DeviceBusSPI* device_bus_ = nullptr;
-
-    /**
-     * @brief Pointer to the Arduino SPI instance used for IMU SPI transactions.
-     * Initialized to null, to be bound in Init()
-     */
-    SPIClass* p_spi_ = nullptr;
-
+    int dev_ = -1;           // imu_dev handle
     bool initialized_ = false;
-
-    /**
-     * @brief IMU chip select pin (using software driven CS).
-     */
-    Pin cs_pin_;
-    PinName cs_pin_name_;  // For fast digitalWriteFast()
 
     float accel_sensitivity_{-1.0f};
     float gyro_sensitivity_{-1.0f};
 
-    // Track current ODR for filter validation
+    // Output data rates the last preset set
     uint16_t gyro_odr_hz_{0};
     uint16_t accel_odr_hz_{0};
-
-    // CS->CLK delay, MPU6000 - 8ns
-    // CS->CLK delay, ICM42688P - 39ns
-    static constexpr uint32_t SETUP_TIME_NS  = 39;   // For ICM42688P
-    static constexpr uint32_t HOLD_TIME_NS   = 18;   // For ICM42688P
-
-    // DWT ticks per microsecond for timing delays
-    uint32_t us_ticks_;
-
-    void SelectDevice();
-
-    void DeselectDevice();
-
-    void DelayNs(uint32_t delay_ns);
 };
 
 #endif // IMU_H

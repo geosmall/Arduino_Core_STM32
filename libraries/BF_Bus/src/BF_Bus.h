@@ -39,6 +39,10 @@ bool bfBusSpiInit(SPI_TypeDef *instance, PinName mosi, PinName miso, PinName sck
 // Betaflight's tag for a pin (IO_TAG_NONE for NC)
 ioTag_t bfBusIoTag(PinName pin);
 
+// The failureMode_e a ported driver last passed to failureMode() (Betaflight
+// flashes the LEDs and resets there), or -1 if none; clears it.
+int bfFailureModeTake(void);
+
 #ifdef __cplusplus
 }
 #endif
