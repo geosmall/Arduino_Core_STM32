@@ -78,14 +78,13 @@ class IMU
 {
 public:
 
-    // Intent-based preset configurations (imu_hal.md philosophy)
-    // Recommended API: use ApplyPreset() for validated configurations
+    // Intent-based presets (imu_hal.md). Each chip's rates: ApplyPreset().
     enum class Preset : uint8_t
     {
-        SAFE,      // Bring-up, very noisy frames (1kHz, tight filtering)
-        SMOOTH,    // Extra on-chip smoothing (4kHz, moderate filtering)
-        BALANCED,  // Default for 2kHz PID (4kHz, balanced filtering)
-        ACRO       // Minimum phase lag (8kHz, wide filtering)
+        SAFE,      // Bring-up, very noisy frames (tight filtering)
+        SMOOTH,    // Extra on-chip smoothing (moderate filtering)
+        BALANCED,  // Default for a 2 kHz PID loop; applied by Init()
+        ACRO       // Minimum phase lag (wide filtering)
     };
 
     enum class Result

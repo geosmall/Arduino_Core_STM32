@@ -128,7 +128,7 @@ namespace BoardConfig {
     const Pin int_pin;             // NC_PIN = no interrupt
     const uint32_t setup_freq_hz;  // Chip-detection clock; 0 = 1 MHz
     const IMUAlignment alignment;  // Chip-to-board rotation (Betaflight GYRO_x_ALIGN)
-    const uint32_t max_freq_hz;    // Cap on every IMU SPI clock (wiring limit); 0 = no cap
+    const uint32_t max_freq_hz;    // Cap on the IMU SPI clock after the chip's set-up (wiring limit); 0 = no cap
 
     // Helper: Get effective setup frequency (chip detection)
     constexpr uint32_t get_setup_freq() const {

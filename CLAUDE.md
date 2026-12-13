@@ -132,7 +132,7 @@ Board-specific configurations are defined through the variant system, allowing t
 - `SDLog` - SD card log writer: contiguous FAT log files written in flight as bounded raw block streams
 - `Storage` - Generic storage abstraction for LittleFS and SDFS
 - `minIniStorage` - INI configuration management with automatic storage backend selection
-- `imu` - High-level C++ IMU wrapper with chip detection, multi-instance support, and 9-DOF magnetometer support
+- `imu` - C++ interface to Betaflight's gyro drivers on BF_Bus: chip detection, presets, polled 6-axis reads (no magnetometer, no I2C)
 - `TimerPWM` - Hardware timer PWM for servo/ESC control with 1µs resolution
 - `libPrintf` - Embedded printf library (eyalroz/printf v6.2.0)
 - `AUnit` - Unit testing framework (v1.7.1)
@@ -215,21 +215,22 @@ config.put("section", "key", "value");
 
 ### IMU Library
 
-**imu**: High-level wrapper with chip detection (ICM-42688-P, MPU-6000, MPU-9250, ICM-206xx)
+**imu**: Betaflight's gyro drivers (`accgyro_*`) on BF_Bus, behind a C++ interface
 ```cpp
 #include <IMU.h>
-IMU imu;
-imu.Init(spi_bus, cs_pin, freq);
-imu.ReadIMU6(gyro, accel);
-
-// 9-DOF with magnetometer (MPU-9250/9255)
-if (imu.HasMagnetometer()) {
-    imu.InitMagnetometer();
-    imu.ReadIMU9(gyro, accel, mag);
-}
+// The SPIClass must name its SPI peripheral; IMU drives it with BF_Bus (no spi.begin())
+static SPIClass spi_bus(BoardConfig::imu.spi.instance, BoardConfig::imu.spi.mosi_pin,
+                        BoardConfig::imu.spi.miso_pin, BoardConfig::imu.spi.sclk_pin,
+                        BoardConfig::imu.spi.get_ssel_pin());
+static IMU imu;
+imu.Init(spi_bus, BoardConfig::imu);   // detect, set up, Preset::BALANCED
+std::array<int16_t, 6> buf;            // accel XYZ, gyro XYZ (raw)
+imu.ReadIMU6(buf);
 ```
 
-Supported chips: ICM-42688-P, MPU-6000, MPU-9250/9255, ICM-206xx
+Supported chips: ICM-42605/42688-P, IIM-42653, MPU-6000, MPU-9250/9255, ICM-20602/20608-G/20689
+(the ICM-20601 is detected but refused: no accelerometer driver). Gyro and accelerometer only.
+See `libraries/imu/README.md`.
 
 ### Control Libraries
 

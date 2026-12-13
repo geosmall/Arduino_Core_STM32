@@ -1,179 +1,132 @@
 # IMU Library for Arduino_Core_STM32
 
-Multi-device IMU library with Betaflight-quality drivers and automatic device detection.
+A C++ interface to Betaflight's gyro drivers. The drivers run on BF_Bus,
+Betaflight's bus layer as ported to this core, and are read polled, one
+accelerometer read and one gyro read per sample.
 
-## Supported IMUs
+## Supported chips
 
-- **ICM42688 family**: ICM-42688-P (0x47), ICM-42605 (0x42), IIM-42653 (0x56)
-- **MPU6000**: MPU-6000 (0x68)
-- **MPU9250 family**: MPU-9250 (0x71), MPU-9255 (0x73)
-- **ICM206xx family**: ICM-20601 (0xAC), ICM-20602 (0x12), ICM-20689 (0x98)
+| Family | Chips (WHO_AM_I) | Betaflight driver |
+|--------|------------------|-------------------|
+| ICM-426xx | ICM-42605 (0x42), ICM-42688-P (0x47), IIM-42653 (0x56) | `accgyro_spi_icm426xx.c` |
+| MPU-6000 | MPU-6000 (0x68) | `accgyro_spi_mpu6000.c` |
+| MPU-9250 | MPU-9250 (0x71), MPU-9255 (0x73) | `accgyro_spi_mpu9250.c` |
+| ICM-206xx | ICM-20602 (0x12), ICM-20608-G (0xAF), ICM-20689 (0x98) | `accgyro_spi_icm20689.c` |
 
-## Features
+The ICM-20601 (0xAC) is detected, but Betaflight has no accelerometer driver
+for it, so `Init()` refuses it.
 
-- **Auto-detection**: Automatic IMU chip identification
-- **Betaflight drivers**: Flight-tested, high-quality IMU drivers
-- **9-DOF support**: Magnetometer support for MPU-9250/9255 (AK8963)
-- **DeviceBase abstraction**: Polymorphic device handling
-- **SPI/I2C support**: Bus abstraction layer (DeviceBus)
-- **Shared register maps**: DRY principle for MPU-family devices
-- **Hardware validated**: Tested on NUCLEO_F411RE, BlackPill F411CE (MPU-9250 9-DOF ✓), NERO F7
-
-## Examples
-
-See `examples/` directory:
-- **AutoDetect_Single**: Facade with auto-detection
-- **Polled_FlightController**: 2kHz polling loop (dRehmFlight pattern)
-- **Interrupt_DataReady**: INT1 interrupt-driven
-- **IMU_9DOF_Basic**: 9-axis data reading with automatic 6-DOF/9-DOF detection
-- **IMU_Mag_Calibration**: Interactive magnetometer calibration (figure-8 method)
-- **SelfTest**: Manufacturer self-test (ICM-42688-P only)
-
-## Documentation
-
-- **REFACTOR_STATUS.md**: Complete implementation details and validation results
-- **MADFLIGHT_COMPARISON.md**: Architectural comparison with madflight
-- **examples/README.md**: Comprehensive example documentation
-
-## License
-
-**GNU General Public License v3 (GPLv3)**
-
-**Key Points**:
-- This IMU library is GPL-licensed due to small amount of Betaflight derivation
-- The Arduino_Core_STM32 core itself remains LGPL v2.1
-- Applications using this IMU library must comply with GPLv3 terms
-- See `LICENSE` file for full license text
-
-**Attribution**:
-- Original code: Betaflight contributors (GPLv3)
-- Integration pattern: Madflight (MIT) - factory pattern approach
-- Arduino port: geosmall (2024)
+Gyro and accelerometer only. There is no magnetometer: the MPU-9250's AK8963
+is not read. There is also no I2C, no FIFO and no self-test.
 
 ## Usage
 
-```cpp
-#include <IMU_Driver.h>
-#include <SPI.h>
-
-SPIClass spi_bus(MOSI, MISO, SCK);
-IMU_Driver imu;
-
-void setup() {
-  spi_bus.begin();
-  imu.attachSPI(spi_bus, CS_PIN, SPI_FREQ);
-
-  if (!imu.begin(ImuType::Auto)) {
-    Serial.println("IMU detection failed!");
-    while(1);
-  }
-
-  Serial.print("Detected: ");
-  Serial.println(imu.typeName());
-}
-
-void loop() {
-  ImuSample sample;
-  if (imu.read(sample)) {
-    // Use sample.ax, sample.ay, sample.az (m/s²)
-    // Use sample.gx, sample.gy, sample.gz (rad/s)
-  }
-}
-```
-
-## Magnetometer Support (9-DOF)
-
-The IMU library supports 9-axis operation for MPU-9250/9255 chips with built-in AK8963 magnetometer.
-
-### Chip Compatibility
-
-| Chip | WHO_AM_I | Gyro+Accel | Magnetometer |
-|------|----------|------------|--------------|
-| MPU-9250 | 0x71 | ✅ 6-DOF | ✅ 9-DOF (AK8963) |
-| MPU-9255 | 0x73 | ✅ 6-DOF | ✅ 9-DOF (AK8963) |
-| ICM-42688-P | 0x47 | ✅ 6-DOF | ❌ No magnetometer |
-| MPU-6000 | 0x68 | ✅ 6-DOF | ❌ No magnetometer |
-| ICM-206xx | Various | ✅ 6-DOF | ❌ No magnetometer |
-
-### API Usage
+Construct the `SPIClass` with its SPI peripheral and pins, as every target's
+`BoardConfig::imu.spi` names them. `Init()` takes them from the bus and drives
+it with BF_Bus, so do not call `spi.begin()` for an IMU bus. If the bus was
+constructed without its peripheral, `Init()` refuses it.
 
 ```cpp
 #include <IMU.h>
-#include <SPI.h>
+#include "targets/NUCLEO_F411RE_HIL001.h"
 
-IMU imu;
+static SPIClass spi_bus(BoardConfig::imu.spi.instance,
+                        BoardConfig::imu.spi.mosi_pin,
+                        BoardConfig::imu.spi.miso_pin,
+                        BoardConfig::imu.spi.sclk_pin,
+                        BoardConfig::imu.spi.get_ssel_pin());
+static IMU imu;
 
 void setup() {
-  // Initialize IMU
-  imu.Init(SPI, cs_pin, spi_freq);
-
-  // Check if magnetometer is available
-  if (imu.HasMagnetometer()) {
-    // Initialize magnetometer (MPU-9250/9255 only)
-    imu.InitMagnetometer();
-
-    // Optional: Apply stored calibration
-    imu.SetMagCalibration(bias_x, bias_y, bias_z,
-                          scale_x, scale_y, scale_z);
+  // Detects the chip, sets it up and applies Preset::BALANCED.
+  if (imu.Init(spi_bus, BoardConfig::imu) != IMU::Result::OK) {
+    while (1) {}
   }
 }
 
 void loop() {
-  if (imu.HasMagnetometer()) {
-    // Read 9-axis data
-    std::array<int16_t, 3> gyro, accel;
-    std::array<float, 3> mag;  // µT (microtesla)
-    imu.ReadIMU9(gyro, accel, mag);
-
-    // Use for 9-DOF sensor fusion (e.g., Madgwick9DOF)
-  } else {
-    // Fall back to 6-DOF
-    std::array<int16_t, 6> data;
-    imu.ReadIMU6(data);
+  std::array<int16_t, 6> buf;      // accel X Y Z, gyro X Y Z (raw)
+  if (imu.ReadIMU6(buf) == 0) {
+    float ax_g   = buf[0] / imu.GetAccelSensitivity();
+    float gx_dps = buf[3] / imu.GetGyroSensitivity();
   }
 }
 ```
 
-### Magnetometer Calibration
+`getMotion6(&ax, &ay, &az, &gx, &gy, &gz)` wraps `ReadIMU6()` for code
+written against the MPU6050 interface.
 
-Magnetometer calibration is required for accurate compass/heading measurements.
+## SPI clocks
 
-**Method**: Figure-8 calibration
-- Collects 1500 samples over 15 seconds
-- Calculates hard iron bias (sphere center offset)
-- Calculates soft iron scale factors (normalize ellipsoid to sphere)
+The drivers set their own clocks, as in Betaflight:
 
-**Procedure**:
-```cpp
-// Run calibration
-imu.CalibrateMagnetometer();  // User performs figure-8 motion
+| Chip | Detection | Registers | Sensor reads |
+|------|-----------|-----------|--------------|
+| ICM-426xx | 1 MHz | 24 MHz | 24 MHz |
+| MPU-6000, MPU-9250 | 1 MHz | 1 MHz | 20 MHz |
+| ICM-206xx | 1 MHz | 8 MHz | 8 MHz |
 
-// Retrieve calibration values
-float bias_x, bias_y, bias_z;
-float scale_x, scale_y, scale_z;
-imu.GetMagCalibration(bias_x, bias_y, bias_z,
-                      scale_x, scale_y, scale_z);
+`Init(spi, BoardConfig::imu)` takes two values from the target:
+- `setup_freq_hz`: the detection clock. Only 0 or 1 MHz is accepted.
+- `max_freq_hz`: a cap for boards whose wiring can't carry the chip's clock,
+  applied to every transfer after the chip's set-up. 0 means no cap.
 
-// Store values (EEPROM/Flash) for next power-up
-// Apply on startup:
-imu.SetMagCalibration(bias_x, bias_y, bias_z,
-                      scale_x, scale_y, scale_z);
-```
+The three-argument `Init(spi, cs_pin, freq)` detects at 1 MHz with no cap and
+ignores `freq`.
 
-**Examples**:
-- `IMU_9DOF_Basic`: Demonstrates automatic 6-DOF/9-DOF detection
-- `IMU_Mag_Calibration`: Interactive calibration workflow
+## Presets
 
-### Technical Details
+`Init()` applies `Preset::BALANCED`, and `ApplyPreset()` switches to another.
+Every preset sets ±2000 dps and ±16 g. The output data rates (gyro/accel, Hz)
+are:
 
-**AK8963 Magnetometer** (MPU-9250/9255):
-- 3-axis magnetometer
-- ±4912 µT range
-- 16-bit resolution (0.15 µT/LSB)
-- 100 Hz continuous measurement mode
-- I2C master mode (efficient auto-read)
+| Preset | ICM-426xx | MPU-6000 | ICM-206xx, MPU-9250 |
+|--------|-----------|----------|---------------------|
+| SAFE | 1000/1000 | 1000/1000 | 1000/1000 |
+| SMOOTH | 4000/1000 | 1000/1000 | 1000/1000 |
+| BALANCED | 2000/200 | 4000/1000 | 8000/1000 |
+| ACRO | 8000/1000 | 8000/1000 | 8000/1000 |
 
-**Data Flow**:
-1. MPU-9250 I2C master reads AK8963 automatically
-2. Mag data appears in EXT_SENS_DATA registers
-3. Single SPI burst read gets all 9 axes efficiently
+On the ICM-426xx the presets also set the anti-alias and UI filters.
+`imu_presets.md` and `imu_hal.md` give the filter settings and the design
+behind them. BALANCED is the configuration the dRehmFlight tunes were flown
+with.
+
+## Further API
+
+- `SetGyroFSR_Ex()`, `SetAccelFSR_Ex()`: full-scale range on every chip. These
+  also update `GetGyroSensitivity()` and `GetAccelSensitivity()`.
+- `EnableDataReadyInt()`, `DisableDataReadyInt()`: data-ready on the chip's
+  INT pin. Attach the handler with `attachInterrupt()`.
+- `GetChipType()`, `GetWhoAmI()`, `GetChipName()`: the detected chip.
+- `ReadReg_Ex()`, `WriteReg_Ex()`, `WriteRegVerify_Ex()`: raw register access
+  at the chip's register clock. On an ICM-426xx this reaches the user bank
+  selected in `REG_BANK_SEL` (0x76). Every other call leaves bank 0 selected,
+  so select bank 0 again after using another bank.
+
+## Layout
+
+- `src/IMU.h`, `src/IMU.cpp`: the C++ interface.
+- `src/arduino/`: the glue to the drivers:
+  - `imu_dev.c`: a static pool of devices, detection and the presets.
+  - `imu_target.h`: the drivers this build enables.
+  - `imu_gyro.h`: the gyro configuration the drivers read.
+- `src/drivers/accgyro/`: Betaflight's drivers. Changes from Betaflight are
+  marked `ARDUINO:`.
+
+## Validation
+
+These test sketches are in the workspace's `tests/`:
+- `IMU_RegDump_HW`: dumps every configuration register after `Init()`, the
+  preset and the FSR setters. It is compared per board with the baselines in
+  `IMU_RegDump_HW/baseline/`.
+- `IMU_HW`: init, detection, preset, streaming and sensitivities.
+- `ICM426xx_ODR_HW`: the ICM-426xx output data rates and data-ready interrupt,
+  measured.
+
+Results are recorded in `tests/HW_TEST_STATUS.md`.
+
+## License
+
+GNU General Public License v3 (see `LICENSE`): the drivers are Betaflight's
+(GPL v3). The Arduino core itself remains LGPL v2.1.
