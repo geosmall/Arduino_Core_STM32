@@ -37,7 +37,7 @@ namespace BoardConfig {
 
   // IMU: ICM-42688-P on SPI2 (Morpho CN10)
   // Chip alignment: CW0_DEG (bench breadboard, flat mount).
-  static constexpr SPIConfig imu_spi{PB15, PB14, PB13, PB12, 2000000};
+  static constexpr SPIConfig imu_spi{PB15, PB14, PB13, PB12, 2000000, CS_Mode::SOFTWARE, SPI2};
   static constexpr IMUConfig imu{imu_spi, PC4, 1000000, IMUAlignment::CW0_DEG};
 
   // Status LED: NUCLEO-G474RE onboard LD2 (green) is on PA5

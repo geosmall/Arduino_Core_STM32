@@ -25,7 +25,7 @@ namespace BoardConfig {
   // IMU: MPU6000, ICM42688P on SPI1
   // Chip alignment from Betaflight GYRO_1_ALIGN CW180_DEG
   // (bf_configs/JHEF411/config.h).
-  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 8000000};
+  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 8000000, CS_Mode::SOFTWARE, SPI1};
   static constexpr IMUConfig imu{imu_spi, PB3, 1000000, IMUAlignment::CW180_DEG};
 
   // I2C1: Environmental sensors

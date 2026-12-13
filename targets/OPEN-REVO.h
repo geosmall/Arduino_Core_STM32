@@ -64,7 +64,7 @@ namespace BoardConfig {
   // IMU: MPU6500, MPU6000 on SPI1
   // Chip alignment from Betaflight GYRO_1_ALIGN CW270_DEG
   // (bf_configs/REVO/config.h).
-  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 8000000};
+  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 8000000, CS_Mode::SOFTWARE, SPI1};
   static constexpr IMUConfig imu{imu_spi, PC4, 1000000, IMUAlignment::CW270_DEG};
 
   // I2C1: Environmental sensors

@@ -11,7 +11,7 @@ namespace BoardConfig {
   // IMU: SPI connections via jumpers (reduced speed for reliability)
   // Single frequency for development/testing
   // Chip alignment: CW0_DEG (bench breadboard, flat mount).
-  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 1000000};
+  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 1000000, CS_Mode::SOFTWARE, SPI1};
   static constexpr IMUConfig imu{imu_spi, PC4, 1000000, IMUAlignment::CW0_DEG};
 
   // GPS: UART communication

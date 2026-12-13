@@ -20,7 +20,7 @@ namespace BoardConfig {
   // IMU: ICM42688P on SPI1
   // Chip alignment: CW0_DEG (bench breadboard, flat mount). No interrupt
   // pin wired; 1 MHz setup frequency.
-  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 2000000};
+  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 2000000, CS_Mode::SOFTWARE, SPI1};
   static constexpr IMUConfig imu{imu_spi, NC_PIN, 1000000, IMUAlignment::CW0_DEG};
 
   // RC Receiver: SBUS on USART1 (RX=PA10, TX=PA9)

@@ -25,7 +25,7 @@ namespace BoardConfig {
   // IMU: ICM20602 on SPI1
   // Chip alignment: CW0_DEG (NERO bf_config doesn't declare
   // GYRO_1_ALIGN — Betaflight's implicit default applies).
-  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PC4, 8000000};
+  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PC4, 8000000, CS_Mode::SOFTWARE, SPI1};
   static constexpr IMUConfig imu{imu_spi, PB2, 1000000, IMUAlignment::CW0_DEG};
 
   // I2C1: Environmental sensors

@@ -24,7 +24,7 @@ namespace BoardConfig {
   // IMU: ICM42688P on SPI1
   // Chip alignment mirrors BEFH-BETAFPVG473 (Betaflight GYRO_1_ALIGN CW180_DEG,
   // see betaflight/src/config/configs/BETAFPVG473/config.h:109) per surrogate role.
-  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 2000000};
+  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 2000000, CS_Mode::SOFTWARE, SPI1};
   static constexpr IMUConfig imu{imu_spi, PC4, 1000000, IMUAlignment::CW180_DEG};
 
   // I2C1: Sensors

@@ -22,7 +22,7 @@ namespace BoardConfig {
   // Chip alignment: CW0_DEG (bench breadboard rig — chip mounted flat
   // on the NUCLEO PCB. The production JHEF411 board mounts the IMU
   // CW180_DEG; see targets/JHEF-JHEF411.h.)
-  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 1000000};
+  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 1000000, CS_Mode::SOFTWARE, SPI1};
   static constexpr IMUConfig imu{imu_spi, PB3, 1000000, IMUAlignment::CW0_DEG};
 
   // I2C1: Environmental sensors

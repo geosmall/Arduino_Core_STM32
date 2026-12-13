@@ -39,7 +39,7 @@
 // Nothing is connected to the motor, servo or receiver pins; never armed.
 namespace BoardConfig {
   // IMU on SPI1, as OPEN-REVO.h
-  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 8000000};
+  static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 8000000, CS_Mode::SOFTWARE, SPI1};
   static constexpr IMUConfig imu{imu_spi, PC4, 1000000, IMUAlignment::CW0_DEG};
 
   // Status LEDs at the Revo's pins (nothing fitted: on-board LD2 is on PA5,

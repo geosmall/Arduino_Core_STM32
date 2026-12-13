@@ -27,7 +27,7 @@ namespace BoardConfig {
   // (bf_configs/MATEKH743/config.h:160). _FLIP means the chip is mounted
   // Z-axis inverted relative to the airframe — code that assumes CW0_DEG
   // would read gravity vector upside-down.
-  static constexpr SPIConfig imu_spi{PD7, PA6, PA5, PC15, 8000000};
+  static constexpr SPIConfig imu_spi{PD7, PA6, PA5, PC15, 8000000, CS_Mode::SOFTWARE, SPI1};
   static constexpr IMUConfig imu{imu_spi, PB2, 1000000, IMUAlignment::CW0_DEG_FLIP};
 
   // I2C1: Airspeed sensor, external compass
