@@ -21,6 +21,29 @@
 
 #include "stm32/PeripheralPins.h"
 #include "stm32/pinmap.h"
+#include "stm32/uart.h"
+#ifdef USBCON
+#include "stm32/usb/usbd_conf.h"
+#endif
+
+#include "drivers/nvic.h"
+
+/* The bus interrupts must be maskable by ATOMIC_BLOCK(NVIC_PRIO_MAX), so never
+ * at 0, and must outrank the UART and USB interrupts
+ * (doc/INTERRUPT_PRIORITIES.md). A build that overrides a priority and breaks
+ * either rule fails here.
+ */
+_Static_assert(NVIC_PRIORITY_BASE(NVIC_PRIO_SPI_DMA) >= 1 &&
+               NVIC_PRIORITY_BASE(NVIC_PRIO_SPI_DMA) >= NVIC_PRIORITY_BASE(NVIC_PRIO_MAX),
+               "SPI DMA must run at a priority NVIC_PRIO_MAX masks");
+#ifdef UART_IRQ_PRIO
+_Static_assert(UART_IRQ_PRIO > NVIC_PRIORITY_BASE(NVIC_PRIO_SPI_DMA),
+               "UART_IRQ_PRIO must be below the SPI DMA priority");
+#endif
+#ifdef USBD_IRQ_PRIO
+_Static_assert(USBD_IRQ_PRIO > NVIC_PRIORITY_BASE(NVIC_PRIO_SPI_DMA),
+               "USBD_IRQ_PRIO must be below the SPI DMA priority");
+#endif
 
 // Betaflight resource.c:25-26; the rest of resource.c serves its CLI only
 const resourceOwner_t resourceOwnerInvalid = { .owner = OWNER_INVALID, .index = 0 };

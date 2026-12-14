@@ -4,6 +4,12 @@ A C++ interface to Betaflight's gyro drivers. The drivers run on BF_Bus,
 Betaflight's bus layer as ported to this core, and are read polled, one
 accelerometer read and one gyro read per sample.
 
+Polled reads are a decision, not an omission. Betaflight's data-ready and DMA
+read modes are in the drivers, but its DMA mode is safe only with Betaflight's
+scheduler lock, which this core's scheduler does not have. Before moving a
+flight sketch off polled reads, read `doc/INTERRUPT_PRIORITIES.md` ("If you
+want to move the gyro from polled to data-ready reads").
+
 ## Supported chips
 
 | Family | Chips (WHO_AM_I) | Betaflight driver |

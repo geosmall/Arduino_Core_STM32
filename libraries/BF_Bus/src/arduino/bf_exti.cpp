@@ -14,7 +14,9 @@
  * - EXTIEnable() attaches the line with attachInterrupt(), EXTIDisable() and
  *   EXTIRelease() detach it;
  * - every line runs at the core's EXTI priority (EXTI_IRQ_PRIO, 6): the
- *   irqPriority argument is not applied.
+ *   irqPriority argument is not applied. Betaflight's gyro priority is (0, 0),
+ *   which this core's critical sections cannot mask; what a change here needs
+ *   is in doc/INTERRUPT_PRIORITIES.md.
  *
  * As in Betaflight, one callback per EXTI line (pin number): a second pin on
  * the same line replaces the first. The callbacks are plain function

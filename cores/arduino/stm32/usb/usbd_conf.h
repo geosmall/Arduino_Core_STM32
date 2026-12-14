@@ -238,9 +238,11 @@ extern "C" {
 #define UVC_MAX_FRAME_SIZE                          (UVC_WIDTH * UVC_HEIGHT * 16U / 8U)
 #endif /* UVC_MAX_FRAME_SIZE */
 
-/* Interrupt priority */
+/* Interrupt priority: below the SPI DMA level (1) and the UARTs (2), as
+ * Betaflight and INav keep USB below their bus interrupts (upstream: 1).
+ * See doc/INTERRUPT_PRIORITIES.md. */
 #ifndef USBD_IRQ_PRIO
-#define USBD_IRQ_PRIO                               1
+#define USBD_IRQ_PRIO                               3
 #endif /* USBD_IRQ_PRIO */
 
 #ifndef USBD_IRQ_SUBPRIO

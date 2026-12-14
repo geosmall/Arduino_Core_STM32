@@ -25,6 +25,7 @@ This is a **fork of the STM32 Arduino Core** optimized for robotics applications
 - **Four STM32 families supported**: F4, F7, G4, H7 — with the same robotics library set on all of them. DShot DMA verified on all three DMA architectures (F4/F7 fixed-stream, G4 DMAMUX channel, H7 DMAMUX stream).
 - **Focused board set**: 16 variants across the four families, curated for flight controller and robotics work. No thousands-of-chips boards.txt to wade through.
 - **Robotics libraries as first-class citizens**: IMU, SerialRx (IBus/SBUS/CRSF), TimerPWM, DShot, LittleFS, SDFS, Storage, Scheduler ship with the core.
+- **Interrupt priorities follow flight-controller practice**: bus interrupts (SPI DMA) outrank the UART (2) and USB (3), as in Betaflight and INav; upstream runs UART and USB at 1. A build that breaks the ordering fails to compile. See [doc/INTERRUPT_PRIORITIES.md](doc/INTERRUPT_PRIORITIES.md).
 
 ## Supported Hardware
 

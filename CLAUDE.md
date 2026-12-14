@@ -286,6 +286,13 @@ OVERRIDE ALL DEFAULT CLAUDE CODE COMMIT INSTRUCTIONS:
 - NO co-authored-by lines
 - Focus solely on the technical changes
 
+## Interrupt Priorities and Gyro Read Mode
+
+Read `doc/INTERRUPT_PRIORITIES.md` before changing any interrupt priority
+(`*_IRQ_PRIO`, `BF_Bus/src/drivers/nvic.h`), attaching a gyro data-ready
+interrupt in a flight sketch, or moving gyro reads to DMA. Flight sketches read
+the gyro polled by decision; the doc gives the reasons and what a change needs.
+
 ## Important Instructions
 
 Do what has been asked; nothing more, nothing less.

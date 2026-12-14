@@ -49,8 +49,10 @@ extern "C" {
 #define serial_t void*
 #else
 
+/* Below the SPI DMA level (1), as Betaflight and INav keep their UARTs below
+ * their bus interrupts (upstream: 1). See doc/INTERRUPT_PRIORITIES.md. */
 #ifndef UART_IRQ_PRIO
-#define UART_IRQ_PRIO       1
+#define UART_IRQ_PRIO       2
 #endif
 #ifndef UART_IRQ_SUBPRIO
 #define UART_IRQ_SUBPRIO    0

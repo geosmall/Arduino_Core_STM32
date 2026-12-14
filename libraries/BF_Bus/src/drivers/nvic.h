@@ -29,10 +29,15 @@
  * configurable interrupt, SPI DMA included, which spiSequence() and
  * spiAbortTransfer() need. Under group 4 BASEPRI cannot mask preemption
  * priority 0, so SPI DMA runs at 1 and NVIC_PRIO_MAX masks 1-15: still every
- * core interrupt (USB and UART 1, I2C 2, EXTI 6, timers 14) but SysTick (0),
- * which does not touch the bus. SPI DMA shares level 1 with USB, so it cannot
- * preempt the USB interrupt: a blocking bus call made from that interrupt
- * (Betaflight's USB mass storage) would never complete.
+ * core interrupt (UART and I2C 2, USB 3, EXTI 6, timers 14) but SysTick (0),
+ * which does not touch the bus. The UART and USB interrupts are kept below
+ * SPI DMA, as in Betaflight (arduino/bf_spi.c checks it at build time): a
+ * blocking bus call made from the USB interrupt (Betaflight's USB mass
+ * storage) completes only if SPI DMA can preempt it.
+ *
+ * Read doc/INTERRUPT_PRIORITIES.md before changing a value here: it compares
+ * these priorities with Betaflight's and INav's and gives the checks a change
+ * needs. An interrupt that calls the bus layer must never run at 0.
  */
 #define NVIC_PRIO_MAX                      NVIC_BUILD_PRIORITY(1, 0)
 #define NVIC_PRIO_TIMER                    NVIC_BUILD_PRIORITY(1, 1)
@@ -45,6 +50,9 @@
 #define NVIC_PRIO_RX_INT_EXTI              NVIC_BUILD_PRIORITY(3, 0x0f)
 #define NVIC_PRIO_RX_BUSY_EXTI             NVIC_BUILD_PRIORITY(3, 0x0f)
 
+// ARDUINO: Betaflight's value, not applied: bf_exti.cpp runs every EXTI line at the
+// core's EXTI_IRQ_PRIO. At 0 the gyro handler, which starts DMA reads, could not be
+// masked by NVIC_PRIO_MAX (doc/INTERRUPT_PRIORITIES.md)
 #define NVIC_PRIO_MPU_INT_EXTI             NVIC_BUILD_PRIORITY(0, 0)  // This must be high priority as it drives the scheduler timing
 #define NVIC_PRIO_MAG_INT_EXTI             NVIC_BUILD_PRIORITY(0x0f, 0x0f)
 #define NVIC_PRIO_WS2811_DMA               NVIC_BUILD_PRIORITY(1, 2)  // TODO - is there some reason to use high priority?
