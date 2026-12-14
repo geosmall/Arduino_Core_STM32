@@ -45,6 +45,7 @@
 
 #include "drivers/accgyro/accgyro.h"
 // ARDUINO: the headers of the gyro drivers this library does not carry dropped
+#include "drivers/accgyro/accgyro_spi_bmi270.h"
 #include "drivers/accgyro/accgyro_spi_icm20689.h"
 #include "drivers/accgyro/accgyro_spi_icm426xx.h"
 #include "drivers/accgyro/accgyro_spi_mpu6000.h"

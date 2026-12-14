@@ -39,7 +39,7 @@ typedef enum {
 int imuDevOpen(int handle, SPI_TypeDef *instance, PinName mosi, PinName miso,
                PinName sclk, PinName cs, uint32_t maxClockHz, uint8_t preset);
 
-uint8_t imuDevWhoAmI(int handle);
+uint8_t imuDevWhoAmI(int handle);    // the BMI270's CHIP_ID
 const char *imuDevName(int handle);
 
 // preset: 0 SAFE, 1 SMOOTH, 2 BALANCED, 3 ACRO. Also sets both full-scale
@@ -56,7 +56,7 @@ bool imuDevSetAccFsr(int handle, uint8_t fsr);
 void imuDevSetDataReadyInt(int handle, bool enable);
 
 // Raw register access at the chip's register clock, on whichever ICM-426xx
-// user bank is selected
+// user bank is selected; a BMI270 read drops the chip's dummy byte
 uint8_t imuDevReadReg(int handle, uint8_t reg);
 void imuDevWriteReg(int handle, uint8_t reg, uint8_t value);
 

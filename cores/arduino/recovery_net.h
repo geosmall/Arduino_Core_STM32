@@ -2,8 +2,11 @@
 
 /*
  * recovery_net.h — keeps a board with no SWD and no BOOT0 pad recoverable
- * while it runs a test image. Active only in UF2-bootloader builds
- * (BL_BOOTUF2); compiles to nothing elsewhere.
+ * while it runs a test image. Fully active in UF2-bootloader builds
+ * (BL_BOOTUF2). In other USB CDC builds (written at 0x08000000 over ST ROM
+ * DFU), only the exit: "bl" and "dfu" both enter the ROM DFU bootloader, and
+ * there is no watchdog, so a hung image is not caught. Elsewhere it compiles
+ * to nothing.
  *
  *  - "bl" on Serial (USB CDC) enters the UF2 bootloader; "dfu" enters the ST
  *    ROM DFU bootloader (requestSystemBootloader()), for restoring a board's
@@ -205,6 +208,75 @@ inline void recovery_wait_start()
       len = 0;
     } else if (len < sizeof(line) - 1) {
       line[len++] = char(c);
+    }
+  }
+}
+
+#elif defined(USBCON) && defined(USBD_USE_CDC)
+
+// No UF2 bootloader: "bl" (as in Betaflight's CLI) and "dfu" both enter the
+// ST ROM DFU bootloader.
+inline bool recovery_line(char *line, uint8_t &len, int c)
+{
+  if (c == '\r' || c == '\n') {
+    line[len] = '\0';
+    len = 0;
+    return strcmp(line, "bl") == 0 || strcmp(line, "dfu") == 0;
+  }
+  if (len < 7) {
+    line[len++] = char(c);
+  }
+  return false;
+}
+
+inline void recovery_begin() {}
+inline void recovery_feed() {}
+inline void recovery_disarm() {}
+
+inline void recovery_dfu()
+{
+  Serial.println("Entering ROM DFU...");
+  Serial.flush();
+  delay(100);
+  requestSystemBootloader();
+}
+
+inline void recovery_poll()
+{
+  static char line[8];
+  static uint8_t len = 0;
+  while (Serial.available()) {
+    if (recovery_line(line, len, Serial.read())) {
+      recovery_dfu();
+    }
+  }
+}
+
+inline void recovery_wait_host()
+{
+  while (!Serial) {
+    delay(10);
+  }
+  delay(500);
+}
+
+// recovery_wait_host(), then waits for 'g'; "bl" and "dfu" lines still work.
+inline void recovery_wait_start()
+{
+  recovery_wait_host();
+  char line[8];
+  uint8_t len = 0;
+  for (;;) {
+    const int c = Serial.read();
+    if (c < 0) {
+      delay(10);
+      continue;
+    }
+    if (c == 'g' && len == 0) {
+      return;
+    }
+    if (recovery_line(line, len, c)) {
+      recovery_dfu();
     }
   }
 }

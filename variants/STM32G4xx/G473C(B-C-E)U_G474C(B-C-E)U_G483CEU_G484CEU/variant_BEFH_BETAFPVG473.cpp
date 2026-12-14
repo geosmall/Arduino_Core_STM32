@@ -4,7 +4,7 @@
  * No digitalPin[] or analogInputPin[] arrays — those are eliminated
  * by the Pin refactor. Only SystemClock_Config remains.
  */
-#if defined(ARDUINO_BEFH_BETAFPVG473)
+#if defined(ARDUINO_BEFH_BETAFPVG473) || defined(ARDUINO_BEFH_BETAFPVG473_V2)
 
 #include "pins_arduino.h"
 
@@ -88,4 +88,4 @@ WEAK void SystemClock_Config(void)
 }
 #endif
 
-#endif /* ARDUINO_BEFH_BETAFPVG473 */
+#endif /* ARDUINO_BEFH_BETAFPVG473 || ARDUINO_BEFH_BETAFPVG473_V2 */

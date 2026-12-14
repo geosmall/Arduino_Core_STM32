@@ -97,6 +97,7 @@ public:
     {
         UNKNOWN = 0x00,
         ICM20602 = 0x12,
+        BMI270 = 0x24,      // CHIP_ID (0x00), not WHO_AM_I
         ICM42688_P = 0x47,
         MPU_6000 = 0x68,
         MPU_9250 = 0x71,

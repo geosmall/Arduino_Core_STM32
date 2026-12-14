@@ -112,6 +112,7 @@ Board-specific configurations are defined through the variant system, allowing t
 - **NERO F7**: `STM32_Robotics:stm32:FlightCtr:pnum=BKMN_NERO`
 - **WeAct G474**: `STM32_Robotics:stm32:GenG4:pnum=WEACT_G474CE`
 - **BetaFPV G473**: `STM32_Robotics:stm32:FlightCtr:pnum=BEFH_BETAFPVG473`
+- **BetaFPV G473 V2**: `STM32_Robotics:stm32:FlightCtr:pnum=BEFH_BETAFPVG473_V2` (no UF2 bootloader)
 - **MATEK H743**: `STM32_Robotics:stm32:FlightCtr:pnum=MATEK_H743VI`
 
 ## Key Libraries
@@ -170,6 +171,7 @@ Fix the converter as well when the error is in what it emits.
 - `BLACKPILL_F411CE.h` - BlackPill F411CE
 - `BKMN-NERO.h` - NERO F7 flight controller
 - `BEFH-BETAFPVG473.h` - BetaFPV G473 flight controller
+- `BEFH-BETAFPVG473_V2.h` - BetaFPV G473 V2 flight controller (BMI270 unit; seeded by hand from Betaflight's V2 config)
 - `BEFH-BETAFPVF405.h` - BetaFPV F405 AIO flight controller (Pavo Pico II)
 - `BEFH-BETAFPVF405_MICRO.h` - BetaFPV F405 AIO, micro tailsitter wiring (T6/R6 pads as TIM8 servo outputs; written by hand, not seeded from the converter)
 - `MTKS-MATEKH743.h` - MATEK H743-WLITE
@@ -228,8 +230,8 @@ std::array<int16_t, 6> buf;            // accel XYZ, gyro XYZ (raw)
 imu.ReadIMU6(buf);
 ```
 
-Supported chips: ICM-42605/42688-P, IIM-42653, MPU-6000, MPU-9250/9255, ICM-20602/20608-G/20689
-(the ICM-20601 is detected but refused: no accelerometer driver). Gyro and accelerometer only.
+Supported chips: ICM-42605/42688-P, IIM-42653, MPU-6000, MPU-9250/9255, ICM-20602/20608-G/20689,
+BMI270 (the ICM-20601 is detected but refused: no accelerometer driver). Gyro and accelerometer only.
 See `libraries/imu/README.md`.
 
 ### Control Libraries

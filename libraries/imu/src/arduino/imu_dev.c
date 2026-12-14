@@ -32,6 +32,7 @@
 
 #include "drivers/accgyro/accgyro.h"
 #include "drivers/accgyro/accgyro_mpu.h"
+#include "drivers/accgyro/accgyro_spi_bmi270.h"
 #include "drivers/accgyro/accgyro_spi_icm20689.h"
 #include "drivers/accgyro/accgyro_spi_icm426xx.h"
 #include "drivers/accgyro/accgyro_spi_mpu6000.h"
@@ -85,10 +86,23 @@ static void imuDevClock(imuDev_t *d, uint32_t hz)
     spiSetClkDivisor(&d->gyro.dev, spiCalculateDivider(hz));
 }
 
+static bool isBmi270(const imuDev_t *d)
+{
+    return d->gyro.mpuDetectionResult.sensor == BMI_270_SPI;
+}
+
 static uint8_t regRead(imuDev_t *d, uint8_t reg)
 {
     imuDevClock(d, d->regClockHz);
-    const uint8_t value = spiReadRegMsk(&d->gyro.dev, reg);
+    uint8_t value;
+    if (isBmi270(d)) {
+        // A BMI270 SPI read returns a dummy byte before the register's
+        // (Betaflight accgyro_spi_bmi270.c bmi270RegisterRead())
+        uint8_t data[2] = { 0, 0 };
+        value = spiReadRegMskBufRB(&d->gyro.dev, reg, data, 2) ? data[1] : 0;
+    } else {
+        value = spiReadRegMsk(&d->gyro.dev, reg);
+    }
     imuDevClock(d, d->readClockHz);
     return value;
 }
@@ -292,11 +306,51 @@ static bool mpuApplyPreset(imuDev_t *d, const mpuPreset_t *p, bool hasAccelConfi
     return true;
 }
 
+/* ---- BMI270 ---------------------------------------------------------------
+ * Registers: BMI270 datasheet BST-BMI270-DS000-08, section 5.2. The rates and
+ * filters are Betaflight's set-up (gyro 3200 Hz, accelerometer 800 Hz) under
+ * every preset: no BMI270 configuration has flown, so there is none to keep.
+ */
+#define BMI_REG_CHIP_ID         0x00
+#define BMI_REG_ACC_RANGE       0x41    // acc_range 1:0, 0 2 g ... 3 16 g
+#define BMI_REG_GYR_RANGE       0x43    // gyr_range 2:0, 0 2000 dps ... 3 250 dps
+#define BMI_REG_INT_MAP_DATA    0x58
+#define BMI_GYR_RANGE_MASK      0x07    // bit 3 ois_range left as Betaflight sets it
+#define BMI_INT_MAP_DATA_RESET  0x00
+#define BMI_INT_MAP_DATA_DRDY_INT1 0x04
+#define BMI_GYRO_ODR_HZ         3200
+#define BMI_ACC_ODR_HZ          800
+
+// Betaflight writes each BMI270 register with a 1 ms wait after it
+// (bmi270RegisterWrite()); the datasheet asks 2 us in normal mode (section 4.2)
+static void bmiWrite(imuDev_t *d, uint8_t reg, uint8_t value)
+{
+    regWrite(d, reg, value);
+    delay(1);
+}
+
+static void bmiSetGyroRange(imuDev_t *d, uint8_t code)
+{
+    bmiWrite(d, BMI_REG_GYR_RANGE,
+             (uint8_t)((regRead(d, BMI_REG_GYR_RANGE) & ~BMI_GYR_RANGE_MASK) | code));
+}
+
+static bool bmiApplyPreset(imuDev_t *d)
+{
+    bmiSetGyroRange(d, 0);              // 2000 dps
+    bmiWrite(d, BMI_REG_ACC_RANGE, 3);  // 16 g
+    return (regRead(d, BMI_REG_GYR_RANGE) & BMI_GYR_RANGE_MASK) == 0 &&
+           regRead(d, BMI_REG_ACC_RANGE) == 3;
+}
+
 /* ---- interface ------------------------------------------------------------ */
 
 static void presetRates(const imuDev_t *d, uint8_t preset, uint16_t *gyroOdrHz, uint16_t *accOdrHz)
 {
-    if (isIcm426xx(d)) {
+    if (isBmi270(d)) {
+        *gyroOdrHz = BMI_GYRO_ODR_HZ;
+        *accOdrHz = BMI_ACC_ODR_HZ;
+    } else if (isIcm426xx(d)) {
         *gyroOdrHz = icmPresets[preset].gyroOdrHz;
         *accOdrHz = icmPresets[preset].accOdrHz;
     } else if (d->gyro.mpuDetectionResult.sensor == MPU_60x0_SPI) {
@@ -326,7 +380,9 @@ bool imuDevApplyPreset(int handle, uint8_t preset, uint16_t *gyroOdrHz, uint16_t
     }
 
     bool ok;
-    if (isIcm426xx(d)) {
+    if (isBmi270(d)) {
+        ok = bmiApplyPreset(d);
+    } else if (isIcm426xx(d)) {
         ok = icmApplyPreset(d, &icmPresets[preset]);
     } else if (d->gyro.mpuDetectionResult.sensor == MPU_60x0_SPI) {
         ok = mpuApplyPreset(d, &mpu6000Presets[preset], false);
@@ -345,7 +401,9 @@ bool imuDevSetGyroFsr(int handle, uint8_t fsr)
     if (!d || fsr > 3) {
         return false;
     }
-    if (isIcm426xx(d)) {
+    if (isBmi270(d)) {
+        bmiSetGyroRange(d, (uint8_t)(3 - fsr));
+    } else if (isIcm426xx(d)) {
         // FS_SEL: 0 2000 dps ... 3 250 dps
         icmBank(d, 0);
         icmRmw(d, ICM_B0_GYRO_CONFIG0, 0xE0, (uint8_t)((3 - fsr) << 5));
@@ -362,7 +420,9 @@ bool imuDevSetAccFsr(int handle, uint8_t fsr)
     if (!d || fsr > 3) {
         return false;
     }
-    if (isIcm426xx(d)) {
+    if (isBmi270(d)) {
+        bmiWrite(d, BMI_REG_ACC_RANGE, fsr);
+    } else if (isIcm426xx(d)) {
         // FS_SEL: 0 16 g ... 3 2 g
         icmBank(d, 0);
         icmRmw(d, ICM_B0_ACCEL_CONFIG0, 0xE0, (uint8_t)((3 - fsr) << 5));
@@ -379,7 +439,9 @@ void imuDevSetDataReadyInt(int handle, bool enable)
     if (!d) {
         return;
     }
-    if (isIcm426xx(d)) {
+    if (isBmi270(d)) {
+        bmiWrite(d, BMI_REG_INT_MAP_DATA, enable ? BMI_INT_MAP_DATA_DRDY_INT1 : BMI_INT_MAP_DATA_RESET);
+    } else if (isIcm426xx(d)) {
         icmBank(d, 0);
         regWrite(d, ICM_B0_INT_SOURCE0, enable ? ICM_INT_SOURCE0_DRDY : 0x00);
     } else {
@@ -442,6 +504,7 @@ const char *imuDevName(int handle)
     case ICM_42605_SPI:  return "ICM42605";
     case ICM_42688P_SPI: return "ICM42688P";
     case IIM_42653_SPI:  return "IIM42653";
+    case BMI_270_SPI:    return "BMI270";
     default:             return "UNKNOWN";
     }
 }
@@ -463,6 +526,9 @@ static gyroHardware_e imuGyroDetect(gyroDev_t *gyro)
         default:            return GYRO_ICM20689;
         }
     }
+    if (bmi270SpiGyroDetect(gyro)) {
+        return GYRO_BMI270;
+    }
     if (icm426xxSpiGyroDetect(gyro)) {
         switch (gyro->mpuDetectionResult.sensor) {
         case ICM_42605_SPI: return GYRO_ICM42605;
@@ -477,7 +543,8 @@ static gyroHardware_e imuGyroDetect(gyroDev_t *gyro)
 static bool imuAccDetect(accDev_t *acc)
 {
     return mpu6000SpiAccDetect(acc) || mpu9250SpiAccDetect(acc) ||
-           icm20689SpiAccDetect(acc) || icm426xxSpiAccDetect(acc);
+           icm20689SpiAccDetect(acc) || bmi270SpiAccDetect(acc) ||
+           icm426xxSpiAccDetect(acc);
 }
 
 int imuDevOpen(int handle, SPI_TypeDef *instance, PinName mosi, PinName miso,
@@ -540,6 +607,10 @@ int imuDevOpen(int handle, SPI_TypeDef *instance, PinName mosi, PinName miso,
     case IIM_42653_SPI:
         d->regClockHz = d->readClockHz = 24000000;
         break;
+    case BMI_270_SPI:
+        // Betaflight accgyro_spi_bmi270.c BMI270_MAX_SPI_CLK_HZ
+        d->regClockHz = d->readClockHz = 10000000;
+        break;
     default:
         d->regClockHz = d->readClockHz = 8000000;
         break;
@@ -587,8 +658,14 @@ int imuDevOpen(int handle, SPI_TypeDef *instance, PinName mosi, PinName miso,
          */
         icmBank(d, 0);
         regWrite(d, ICM_B0_INT_SOURCE0, ICM_INT_SOURCE0_RESET);
+    } else if (isBmi270(d)) {
+        /* Betaflight's set-up maps data ready to INT1 (INT_MAP_DATA
+         * drdy_int1); as for the ICM-426xx, INT1 carries it only once the
+         * caller enables it. INT1_IO_CTRL keeps Betaflight's push-pull output.
+         */
+        bmiWrite(d, BMI_REG_INT_MAP_DATA, BMI_INT_MAP_DATA_RESET);
     }
-    d->whoAmI = regRead(d, MPU_REG_WHO_AM_I);
+    d->whoAmI = regRead(d, isBmi270(d) ? BMI_REG_CHIP_ID : MPU_REG_WHO_AM_I);
 
     if (!imuDevApplyPreset(handle, preset, NULL, NULL)) {
         d->open = false;

@@ -20,11 +20,13 @@ add_library(imu_bin OBJECT EXCLUDE_FROM_ALL
   src/IMU.cpp
   src/arduino/imu_dev.c
   src/drivers/accgyro/accgyro_mpu.c
+  src/drivers/accgyro/accgyro_spi_bmi270.c
   src/drivers/accgyro/accgyro_spi_icm20689.c
   src/drivers/accgyro/accgyro_spi_icm426xx.c
   src/drivers/accgyro/accgyro_spi_mpu6000.c
   src/drivers/accgyro/accgyro_spi_mpu9250.c
   src/drivers/accgyro/gyro_sync.c
+  src/lib/BoschSensortec/BMI270-Sensor-API/bmi270_maximum_fifo.c
 )
 target_link_libraries(imu_bin PUBLIC imu_usage)
 

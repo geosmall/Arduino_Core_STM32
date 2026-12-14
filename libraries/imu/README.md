@@ -12,9 +12,13 @@ accelerometer read and one gyro read per sample.
 | MPU-6000 | MPU-6000 (0x68) | `accgyro_spi_mpu6000.c` |
 | MPU-9250 | MPU-9250 (0x71), MPU-9255 (0x73) | `accgyro_spi_mpu9250.c` |
 | ICM-206xx | ICM-20602 (0x12), ICM-20608-G (0xAF), ICM-20689 (0x98) | `accgyro_spi_icm20689.c` |
+| BMI270 | BMI270 (CHIP_ID 0x24) | `accgyro_spi_bmi270.c` |
 
 The ICM-20601 (0xAC) is detected, but Betaflight has no accelerometer driver
 for it, so `Init()` refuses it.
+
+The BMI270's set-up uploads Bosch's configuration file
+(`src/lib/BoschSensortec/BMI270-Sensor-API/`, BSD-3-Clause).
 
 Gyro and accelerometer only. There is no magnetometer: the MPU-9250's AK8963
 is not read. There is also no I2C, no FIFO and no self-test.
@@ -65,6 +69,7 @@ The drivers set their own clocks, as in Betaflight:
 | ICM-426xx | 1 MHz | 24 MHz | 24 MHz |
 | MPU-6000, MPU-9250 | 1 MHz | 1 MHz | 20 MHz |
 | ICM-206xx | 1 MHz | 8 MHz | 8 MHz |
+| BMI270 | 1 MHz | 10 MHz | 10 MHz |
 
 `Init(spi, BoardConfig::imu)` takes two values from the target:
 - `setup_freq_hz`: the detection clock. Only 0 or 1 MHz is accepted.
@@ -80,14 +85,16 @@ ignores `freq`.
 Every preset sets ±2000 dps and ±16 g. The output data rates (gyro/accel, Hz)
 are:
 
-| Preset | ICM-426xx | MPU-6000 | ICM-206xx, MPU-9250 |
-|--------|-----------|----------|---------------------|
-| SAFE | 1000/1000 | 1000/1000 | 1000/1000 |
-| SMOOTH | 4000/1000 | 1000/1000 | 1000/1000 |
-| BALANCED | 2000/200 | 4000/1000 | 8000/1000 |
-| ACRO | 8000/1000 | 8000/1000 | 8000/1000 |
+| Preset | ICM-426xx | MPU-6000 | ICM-206xx, MPU-9250 | BMI270 |
+|--------|-----------|----------|---------------------|--------|
+| SAFE | 1000/1000 | 1000/1000 | 1000/1000 | 3200/800 |
+| SMOOTH | 4000/1000 | 1000/1000 | 1000/1000 | 3200/800 |
+| BALANCED | 2000/200 | 4000/1000 | 8000/1000 | 3200/800 |
+| ACRO | 8000/1000 | 8000/1000 | 8000/1000 | 3200/800 |
 
-On the ICM-426xx the presets also set the anti-alias and UI filters.
+On the ICM-426xx the presets also set the anti-alias and UI filters. On the
+BMI270 every preset keeps Betaflight's set-up (rates and filters) and sets
+only the ranges.
 `imu_presets.md` and `imu_hal.md` give the filter settings and the design
 behind them. BALANCED is the configuration the dRehmFlight tunes were flown
 with.
@@ -100,7 +107,8 @@ with.
   INT pin. Attach the handler with `attachInterrupt()`.
 - `GetChipType()`, `GetWhoAmI()`, `GetChipName()`: the detected chip.
 - `ReadReg_Ex()`, `WriteReg_Ex()`, `WriteRegVerify_Ex()`: raw register access
-  at the chip's register clock. On an ICM-426xx this reaches the user bank
+  at the chip's register clock (on the BMI270, without its dummy byte). On an
+  ICM-426xx this reaches the user bank
   selected in `REG_BANK_SEL` (0x76). Every other call leaves bank 0 selected,
   so select bank 0 again after using another bank.
 
@@ -113,6 +121,8 @@ with.
   - `imu_gyro.h`: the gyro configuration the drivers read.
 - `src/drivers/accgyro/`: Betaflight's drivers. Changes from Betaflight are
   marked `ARDUINO:`.
+- `src/lib/BoschSensortec/BMI270-Sensor-API/`: the BMI270's configuration
+  file, from Betaflight's copy of Bosch's BMI270-Sensor-API (BSD-3-Clause).
 
 ## Validation
 
@@ -129,4 +139,5 @@ Results are recorded in `tests/HW_TEST_STATUS.md`.
 ## License
 
 GNU General Public License v3 (see `LICENSE`): the drivers are Betaflight's
-(GPL v3). The Arduino core itself remains LGPL v2.1.
+(GPL v3). The BMI270 configuration file is Bosch's (BSD-3-Clause, `LICENSE`
+in its directory). The Arduino core itself remains LGPL v2.1.

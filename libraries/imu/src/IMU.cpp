@@ -73,6 +73,7 @@ IMU::ChipType IMU::GetChipType()
     }
     switch (imuDevWhoAmI(dev_)) {
         case 0x12: return ChipType::ICM20602;
+        case 0x24: return ChipType::BMI270;
         case 0x47: return ChipType::ICM42688_P;
         case 0x68: return ChipType::MPU_6000;
         case 0x71: return ChipType::MPU_9250;
