@@ -8,8 +8,7 @@ data-ready interrupt in a flight sketch, or moving gyro reads to DMA.
 References read: Betaflight `f97bdbcf5`, INav `940b9281b`, this core at
 `288a940d3` (2026-12-14). Each claim below is marked **[code]** (read in the
 source cited), **[derived]** (reasoned from the code, not observed) or
-**[measured]**. Nothing here is measured yet; bench results are added as they
-exist.
+**[measured]**. Bench results are added as they exist.
 
 ## Summary
 
@@ -74,13 +73,13 @@ bench result.
 | Bench-checked | Measured on a rig; result in `tests/HW_TEST_STATUS.md` |
 | Flown | Compared in flight against the craft's archived logs |
 
-| Decision | Status (2026-12-14) | Next |
+| Decision | Status (2026-12-15) | Next |
 |---|---|---|
 | SysTick at 0 | Flown: the core's default in every flight to date | none |
 | Gyro read polled in flight | Flown on the previous IMU driver. On Betaflight's drivers: implemented, bench-checked, not flown | first re-fly on the changed core |
 | SPI DMA at 1, never 0 | Implemented, bench-checked. Not flown: no flight image runs SPI DMA | SD logging's acceptance runs |
-| Gyro data-ready EXTI at 6, not attached in flight | Implemented | bench check of the EXTI modes |
-| UART at 2, USB at 3 | Implemented (core defaults; flight sketch builds for the G473 and F405 boards pass the build-time check). Not bench-checked, not flown | read the priorities back from a running image; first re-fly on the changed core; receiver check with SPI DMA running when SD logging flies |
+| Gyro data-ready EXTI at 6, not attached in flight | Implemented | none: no supported chip needs data-ready reads |
+| UART at 2, USB at 3 | Bench-checked: UART 2 and USB 3 read back from a running image on a G474 (HIL-007, 2026-12-15, `tests/IrqPriority_HW`); flight sketch builds for the G473 and F405 boards pass the build-time check. Not flown | first re-fly on the changed core; receiver check with SPI DMA running when SD logging flies |
 
 ## Reasons
 
