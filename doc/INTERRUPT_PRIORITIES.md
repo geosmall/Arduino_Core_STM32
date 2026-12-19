@@ -20,8 +20,8 @@ source cited), **[derived]** (reasoned from the code, not observed) or
 - **SPI DMA runs at 1**, the highest level the bus layer's critical sections
   can mask. Nothing that calls the bus from an interrupt may run at 0.
 - **UART at 2 and USB at 3**, below SPI DMA, are the core's defaults
-  (upstream: 1 and 1), checked at build time. Not yet flown. See "Decisions
-  and status".
+  (upstream: 1 and 1), checked at build time. Flown on the Air75 and the Pavo
+  Pico II. See "Decisions and status".
 
 ## Priority schemes
 
@@ -73,13 +73,13 @@ bench result.
 | Bench-checked | Measured on a rig; result in `tests/HW_TEST_STATUS.md` |
 | Flown | Compared in flight against the craft's archived logs |
 
-| Decision | Status (2026-12-15) | Next |
+| Decision | Status (2026-12-19) | Next |
 |---|---|---|
 | SysTick at 0 | Flown: the core's default in every flight to date | none |
-| Gyro read polled in flight | Flown on the previous IMU driver. On Betaflight's drivers: implemented, bench-checked, not flown | first re-fly on the changed core |
+| Gyro read polled in flight | Flown on the previous IMU driver and on Betaflight's drivers: Air75 2026-12-16, Pavo Pico II 2026-12-19, each compared with the same sketch on the core before the change (`tests/HW_TEST_STATUS.md`, flight rows) | none |
 | SPI DMA at 1, never 0 | Implemented, bench-checked. Not flown: no flight image runs SPI DMA | SD logging's acceptance runs |
 | Gyro data-ready EXTI at 6, not attached in flight | Implemented | none: no supported chip needs data-ready reads |
-| UART at 2, USB at 3 | Bench-checked: UART 2 and USB 3 read back from a running image on a G474 (HIL-007, 2026-12-15, `tests/IrqPriority_HW`); flight sketch builds for the G473 and F405 boards pass the build-time check. Not flown | first re-fly on the changed core; receiver check with SPI DMA running when SD logging flies |
+| UART at 2, USB at 3 | Bench-checked: UART 2 and USB 3 read back from a running image on a G474 (HIL-007, 2026-12-15, `tests/IrqPriority_HW`); flight sketch builds for the G473 and F405 boards pass the build-time check. Flown: Air75 2026-12-16, Pavo Pico II 2026-12-19, no loss of control noticed by the pilot; the sketch counts no receiver dropouts | receiver check with SPI DMA running when SD logging flies |
 
 ## Reasons
 
