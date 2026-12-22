@@ -98,7 +98,10 @@ are:
 | BALANCED | 2000/200 | 4000/1000 | 8000/1000 | 3200/800 |
 | ACRO | 8000/1000 | 8000/1000 | 8000/1000 | 3200/800 |
 
-On the ICM-426xx the presets also set the anti-alias and UI filters. On the
+On the ICM-426xx the presets also set the anti-alias and UI filters. The
+gyro anti-alias values are the ICM-42688-P's; the ICM-42605 decodes them to a
+lower corner, so it keeps the gyro anti-alias filter Betaflight's set-up gives
+it (about 249 Hz) in every preset. On the
 BMI270 every preset keeps Betaflight's set-up (rates and filters) and sets
 only the ranges.
 `imu_presets.md` and `imu_hal.md` give the filter settings and the design

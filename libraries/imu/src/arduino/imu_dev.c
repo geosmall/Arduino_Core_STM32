@@ -213,9 +213,16 @@ static bool icmApplyPreset(imuDev_t *d, const icmPreset_t *p)
     // Gyro anti-alias filter on, notch filter off (GYRO_NF_DIS)
     icmBank(d, 1);
     regWrite(d, ICM_B1_GYRO_CONFIG_STATIC2, 0x01);
-    regWrite(d, ICM_B1_GYRO_CONFIG_STATIC3, p->gyroAafDelt);
-    regWrite(d, ICM_B1_GYRO_CONFIG_STATIC4, p->gyroAafDeltSqr & 0xFF);
-    regWrite(d, ICM_B1_GYRO_CONFIG_STATIC5, (uint8_t)((p->gyroAafBitshift << 4) | ((p->gyroAafDeltSqr >> 8) & 0x0F)));
+    /* The preset's anti-alias values are the ICM-42688-P's (DS-000347
+     * section 5.3). The ICM-42605 decodes them to a lower corner, so it keeps
+     * the values Betaflight's set-up wrote for it (icm426xxGyroInit(),
+     * aafLUT42605: delt 21, about 249 Hz) in every preset.
+     */
+    if (d->gyro.mpuDetectionResult.sensor != ICM_42605_SPI) {
+        regWrite(d, ICM_B1_GYRO_CONFIG_STATIC3, p->gyroAafDelt);
+        regWrite(d, ICM_B1_GYRO_CONFIG_STATIC4, p->gyroAafDeltSqr & 0xFF);
+        regWrite(d, ICM_B1_GYRO_CONFIG_STATIC5, (uint8_t)((p->gyroAafBitshift << 4) | ((p->gyroAafDeltSqr >> 8) & 0x0F)));
+    }
 
     /* Bit 0 of ACCEL_CONFIG_STATIC2 is ACCEL_AAF_DIS: the flown configuration
      * sets it, so the accel anti-alias filter is off.
