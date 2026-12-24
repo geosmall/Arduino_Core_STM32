@@ -47,3 +47,13 @@
 #define TARGET_IO_PORTC 0xffff
 #define TARGET_IO_PORTD 0xffff
 #define TARGET_IO_PORTE 0xffff
+
+/*
+ * SD card, for BF_SDCard (Betaflight common_pre.h:212 and a target's
+ * USE_SDCARD_SPI). Only BF_SDCard's files test these; BF_Bus compiles the same
+ * without them.
+ */
+#define USE_SDCARD
+#define USE_SDCARD_SPI
+// Betaflight's STM32 platform.h:339-341: asyncfatfs's cache in DMA_DATA memory
+#define ENABLE_AFATFS_DMA_CACHE 1

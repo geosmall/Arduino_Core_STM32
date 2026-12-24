@@ -1,0 +1,49 @@
+/*
+ * BF_SDCard.h — Betaflight's SD card driver and asyncfatfs for this core
+ *
+ * Copyright (c) 2026 George Small
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Betaflight's SD card driver (drivers/sdcard.c, sdcard_spi.c,
+ * sdcard_standard.c) and asyncfatfs (io/asyncfatfs/asyncfatfs.c,
+ * fat_standard.c), from Betaflight commit f97bdbcf5, on BF_Bus. The Betaflight
+ * API is used as it is: afatfs_poll() from a background task, as Betaflight's
+ * TASK_MAIN does, then afatfs_getFilesystemState(), afatfs_fopen(),
+ * afatfs_fwrite(), afatfs_fclose(), ...
+ *
+ * Order, as in Betaflight's init (fc/init.c: sdCardAndFSInit() at :854, then
+ * spiInitBusDMA() at :1048/:1059): bfBusSpiInit() for the card's bus, then
+ * bfSdCardSpiInit(), which registers the card on the bus and runs sdcard_init()
+ * and afatfs_init(), then any other device on its bus, then spiInitBusDMA()
+ * once. spiInitBusDMA() enables DMA only on a bus with a device registered
+ * (bus_spi.c spiSetBusInstance()), so called earlier it leaves the card's bus
+ * polled. sdcard_init() blocks about 1 s (the card's power-up wait); the card
+ * and filesystem are then brought up by afatfs_poll(), which never waits that
+ * long.
+ */
+
+#pragma once
+
+#include <BF_Bus.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#include "drivers/sdcard.h"
+#include "io/asyncfatfs/asyncfatfs.h"
+
+/* Start the SD card on an SPI bus already set up with bfBusSpiInit(), with its
+ * chip select pin and an optional card detect pin (NC: the card is taken as
+ * present, as in Betaflight). maxClockHz caps the operational SPI clock below
+ * Betaflight's 25 MHz, for a card on a jumper-wired breakout only (a HIL rig);
+ * every board with the card on its own PCB passes 0 and runs Betaflight's
+ * clock. Not BoardConfig's freq_hz: the flight targets' values are for the
+ * previous SD driver. False if the bus is not set up or a pin has no IO record.
+ */
+bool bfSdCardSpiInit(SPI_TypeDef *instance, PinName cs, PinName detect, bool detectInverted,
+                     uint32_t maxClockHz);
+
+#ifdef __cplusplus
+}
+#endif
