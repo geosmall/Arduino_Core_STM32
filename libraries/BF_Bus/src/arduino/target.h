@@ -50,10 +50,35 @@
 
 /*
  * SD card, for BF_SDCard (Betaflight common_pre.h:212 and a target's
- * USE_SDCARD_SPI). Only BF_SDCard's files test these; BF_Bus compiles the same
+ * USE_SDCARD_SPI, USE_SDCARD_SDIO). Only BF_SDCard's files test these; BF_Bus compiles the same
  * without them.
  */
 #define USE_SDCARD
 #define USE_SDCARD_SPI
 // Betaflight's STM32 platform.h:339-341: asyncfatfs's cache in DMA_DATA memory
 #define ENABLE_AFATFS_DMA_CACHE 1
+
+/* The H7's SDMMC driver runs on HAL's SD module, which a variant switches on.
+ * Betaflight target/STM32H743/target.h: ENABLE_SDIO_INIT, ENABLE_SDIO_PIN_CONFIG.
+ */
+#if defined(STM32H7) && defined(HAL_SD_MODULE_ENABLED)
+#define USE_SDCARD_SDIO
+#define ENABLE_SDIO_INIT 1
+#define ENABLE_SDIO_PIN_CONFIG 1
+/* asyncfatfs's sector cache, 11 by default: 32 (16 KB) hold about 250 ms of a 63 KB/s
+ * log. Some cards take about 50 ms for each of some 30 write commands in a row, and at
+ * every 4 MB of a log asyncfatfs writes several directory and FAT blocks one by one.
+ * Betaflight sets 32 on its RP2350 targets, 128 on X32M7B.
+ */
+#define AFATFS_NUM_CACHE_SECTORS 32
+#endif
+
+/* asyncfatfs's sector cache. On the H7 not DMA_DATA, which is in D2 SRAM here:
+ * SDMMC1's own DMA reaches AXI SRAM only. An H7 SPI card's DMA reaches both, with
+ * the bus layer's cache maintenance.
+ */
+#if defined(STM32H7)
+#define AFATFS_CACHE_MEMORY DMA_RW_AXI
+#else
+#define AFATFS_CACHE_MEMORY DMA_DATA_ZERO_INIT
+#endif

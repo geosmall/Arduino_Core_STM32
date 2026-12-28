@@ -139,7 +139,7 @@ extern uint8_t _efastram_bss;
 // On the H7, _dmaram_end__ (platform.h): defined by the core's H7 linker scripts
 // with the D2 SRAM3 sections DMA_DATA uses
 
-bool bfBusSpiInit(SPI_TypeDef *instance, PinName mosi, PinName miso, PinName sck)
+void bfBusIoInit(void)
 {
     static bool ioInitialised = false;
 
@@ -163,6 +163,11 @@ bool bfBusSpiInit(SPI_TypeDef *instance, PinName mosi, PinName miso, PinName sck
 #endif
         ioInitialised = true;
     }
+}
+
+bool bfBusSpiInit(SPI_TypeDef *instance, PinName mosi, PinName miso, PinName sck)
+{
+    bfBusIoInit();
 
     const spiDevice_e device = spiDeviceByInstance((const spiResource_t *)instance);
     if (device == SPIINVALID) {

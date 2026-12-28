@@ -31,6 +31,10 @@ extern "C" {
 #include "drivers/io.h"
 #include "drivers/resource.h"
 
+// Betaflight's IO records, and on the H7 the MPU read-back for DMA_DATA. Once per
+// start, whatever the number of calls; bfBusSpiInit() calls it.
+void bfBusIoInit(void);
+
 // Set up an SPI bus from its pins. False if the instance, a pin, or a pin's
 // alternate function for that instance is not available; true again for the
 // same pins on a bus already set up.

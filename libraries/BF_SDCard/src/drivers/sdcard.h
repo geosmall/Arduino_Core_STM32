@@ -70,6 +70,9 @@ bool sdcard_isInitialized(void);
 bool sdcard_isFunctional(void);
 
 bool sdcard_poll(void);
+#ifdef USE_SDCARD_SDIO
+bool sdcardSdio_flush(void); // ARDUINO: sdcard_sdio_baremetal.c
+#endif
 const sdcardMetadata_t* sdcard_getMetadata(void);
 
 void sdcard_setProfilerCallback(sdcard_profilerCallback_c callback);

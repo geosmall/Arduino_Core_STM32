@@ -180,6 +180,12 @@
 #define DMA_DATA                    __attribute__ ((section(".dmaram_data"), aligned(32)))
 #define STATIC_DMA_DATA_AUTO        static DMA_DATA
 
+/* Betaflight platform.h:480: buffers in AXI SRAM, for SDMMC1's internal DMA, which
+ * does not reach D2 SRAM. Cached, as in Betaflight: the user does the cache
+ * maintenance. In .bss (zeroed) in this core's H7 linker scripts.
+ */
+#define DMA_RW_AXI                  __attribute__ ((section(".DMA_RW_AXI"), aligned(32)))
+
 /* Betaflight's BDMA bounce buffers (bus_spi_ll.c) are for SPI6, which is not
  * enabled (arduino/target.h): they stay in ordinary RAM, unused.
  */

@@ -134,7 +134,9 @@ SECTIONS
 
   /* Uninitialized data section into "RAM_D1" Ram type memory */
   . = ALIGN(4);
-  .bss :
+  /* NOLOAD: GCC emits .DMA_RW_AXI (not named .bss*) as PROGBITS, which would
+     otherwise make .bss a loaded section stored in flash */
+  .bss (NOLOAD) :
   {
     /* This is used by the startup in order to initialize the .bss section */
     _sbss = .;         /* define a global symbol at bss start */
@@ -142,6 +144,10 @@ SECTIONS
     *(.bss)
     *(.bss*)
     *(COMMON)
+    /* DMA_RW_AXI buffers (BF_Bus, Betaflight's section name), for SDMMC1's internal
+       DMA: RAM_D1 is AXI SRAM. Cached. */
+    *(.DMA_RW_AXI)
+    _edma_rw_axi = .;
 
     . = ALIGN(4);
     _ebss = .;         /* define a global symbol at bss end */

@@ -521,7 +521,8 @@ typedef struct afatfs_t {
 } afatfs_t;
 
 #if ENABLE_AFATFS_DMA_CACHE
-static DMA_DATA_ZERO_INIT uint8_t afatfs_cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS] __attribute__((aligned(32)));
+// ARDUINO: AFATFS_CACHE_MEMORY is DMA_DATA_ZERO_INIT but on the H7, where SDMMC1 cannot reach it (target.h)
+static AFATFS_CACHE_MEMORY uint8_t afatfs_cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS] __attribute__((aligned(32)));
 #endif
 
 static afatfs_t afatfs;
@@ -3706,6 +3707,13 @@ bool afatfs_destroy(bool dirty)
         if (openFileCount > 0) {
             return false;
         }
+
+#ifdef USE_SDCARD_SDIO
+        // ARDUINO: blocks the driver has accepted but still holds
+        if (!sdcardSdio_flush()) {
+            return false;
+        }
+#endif
 
 #ifdef AFATFS_DEBUG
         /* All sector locks should have been released by closing the files, so the subsequent flush should have written
