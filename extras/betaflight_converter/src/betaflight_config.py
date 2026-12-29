@@ -35,6 +35,8 @@ class Patterns:
     ADC_CURR_PIN = re.compile(r'#define\s+ADC_CURR_PIN\s+(P\w+)')
     FLASH_CS_PIN = re.compile(r'#define\s+FLASH_CS_PIN\s+(P\w+)')
     SDCARD_SPI_CS_PIN = re.compile(r'#define\s+SDCARD_SPI_CS_PIN\s+(P\w+)')
+    SDCARD_DETECT_PIN = re.compile(r'#define\s+SDCARD_DETECT_PIN\s+(P[A-K]\d+)')
+    SDCARD_DETECT_INVERTED = re.compile(r'#define\s+SDCARD_DETECT_INVERTED\b')
     SDIO_PIN = re.compile(r'#define\s+SDIO_(CK|CMD|D[0-3])_PIN\s+(P\w+)')
     SDIO_DEVICE = re.compile(r'#define\s+SDIO_DEVICE\s+SDIODEV_(\d)')
     SDIO_USE_4BIT = re.compile(r'#define\s+SDIO_USE_4BIT\s+(\d+)')
@@ -275,6 +277,15 @@ class BetaflightConfig:
         match = Patterns.SDCARD_SPI_CS_PIN.match(line)
         if match:
             self._add_resource('SDCARD_CS', 1, match.group(1))
+            return
+
+        # SD card detect switch (either bus)
+        match = Patterns.SDCARD_DETECT_PIN.match(line)
+        if match:
+            self._add_resource('SDCARD_DETECT', 1, match.group(1))
+            return
+        if Patterns.SDCARD_DETECT_INVERTED.match(line):
+            self.settings['sdcard_detect_inverted'] = '1'
             return
 
         # SD card on SDIO/SDMMC

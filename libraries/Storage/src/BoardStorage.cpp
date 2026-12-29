@@ -25,6 +25,14 @@ namespace BoardStorage {
             return true; // Already initialized
         }
 
+        // asyncfatfs is the only file system on such a card; its FREESPAC.E holds
+        // the space another FAT stack would write to
+        if (config.backend_type == StorageBackend::BF_SDCARD ||
+            config.backend_type == StorageBackend::BF_SDCARD_SDMMC) {
+            lastError = "BF_SDCARD cards are for the BF_SDCard library, not Storage";
+            return false;
+        }
+
         // Store the backend type
         currentBackend = config.backend_type;
 

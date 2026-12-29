@@ -46,7 +46,7 @@
 //       confirm via WHO_AM_I at bring-up)
 namespace BoardConfig {
   // Storage: SD card on SPI2
-  static constexpr StorageConfig storage{StorageBackend::SDFS, PC3, PC2, PB13, PC1, 8000000, SPI2};
+  static constexpr StorageConfig storage{StorageBackend::BF_SDCARD, PC3, PC2, PB13, PC1, 8000000, NC_PIN, false, SPI2};
 
   // IMU: ICM42688P on SPI1
   static constexpr SPIConfig imu_spi{PA7, PB4, PA5, PC14, 8000000, CS_Mode::SOFTWARE, SPI1};

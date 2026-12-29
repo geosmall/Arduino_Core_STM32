@@ -15,7 +15,7 @@
 // Gyro: ICM42688P
 namespace BoardConfig {
   // Storage: W25Q128FV SPI flash on SPI3
-  static constexpr StorageConfig storage{StorageBackend::LITTLEFS, PB5, PB4, PB3, PB9, 8000000, SPI3};
+  static constexpr StorageConfig storage{StorageBackend::LITTLEFS, PB5, PB4, PB3, PB9, 8000000, NC_PIN, false, SPI3};
 
   // IMU: ICM42688P on SPI1
   static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 8000000, CS_Mode::SOFTWARE, SPI1};

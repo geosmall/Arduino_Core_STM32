@@ -166,7 +166,7 @@ namespace BoardConfig {
 The backend is selected at compile time based on your target header:
 - `NUCLEO_F411RE_HIL001.h` → LittleFS on SPI flash
 - `NUCLEO_F411RE_SDFS.h` → SDFS on SD card
-- `BKMN_NERO.h` → Board-specific storage configuration
+- `BKMN-NERO.h` → `BF_SDCARD`: the card belongs to the BF_SDCard library; `begin()` refuses it
 
 ## Dependencies
 

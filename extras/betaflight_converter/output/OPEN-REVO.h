@@ -15,7 +15,7 @@
 // Gyro: MPU6500, MPU6000
 namespace BoardConfig {
   // Storage: W25Q128FV SPI flash on SPI3
-  static constexpr StorageConfig storage{StorageBackend::LITTLEFS, PC12, PC11, PC10, PB3, 8000000, SPI3};
+  static constexpr StorageConfig storage{StorageBackend::LITTLEFS, PC12, PC11, PC10, PB3, 8000000, NC_PIN, false, SPI3};
 
   // IMU: MPU6500, MPU6000 on SPI1
   static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 8000000, CS_Mode::SOFTWARE, SPI1};

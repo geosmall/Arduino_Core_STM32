@@ -15,7 +15,7 @@
 // Gyro: MPU6500
 namespace BoardConfig {
   // Storage: SD card on SPI3
-  static constexpr StorageConfig storage{StorageBackend::SDFS, PC12, PC11, PC10, PA15, 8000000, SPI3};
+  static constexpr StorageConfig storage{StorageBackend::BF_SDCARD, PC12, PC11, PC10, PA15, 8000000, PD2, true, SPI3};
 
   // IMU: MPU6500 on SPI1
   static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PC4, 8000000, CS_Mode::SOFTWARE, SPI1};

@@ -129,6 +129,7 @@ class BoardConfigGenerator:
             # Use SPI flash
             cs_pin = self.bf_config.convert_pin_format(flash_cs[0].pin)
             backend = "StorageBackend::LITTLEFS"
+            detect = "NC_PIN, false"
             comment = "W25Q128FV SPI flash"
 
             # Get SPI bus number
@@ -142,7 +143,8 @@ class BoardConfigGenerator:
         elif sdcard_cs:
             # Use SD card
             cs_pin = self.bf_config.convert_pin_format(sdcard_cs[0].pin)
-            backend = "StorageBackend::SDFS"
+            backend = "StorageBackend::BF_SDCARD"
+            detect = self._sdcard_detect()
             comment = "SD card"
 
             # Get SPI bus number
@@ -157,13 +159,22 @@ class BoardConfigGenerator:
 
         lines = [
             f"  // Storage: {comment} on {spi_bus.bus_name}",
-            f"  static constexpr StorageConfig storage{{{backend}, {spi_bus.mosi}, {spi_bus.miso}, {spi_bus.sclk}, {cs_pin}, 8000000, {spi_bus.bus_name}}};",
+            f"  static constexpr StorageConfig storage{{{backend}, {spi_bus.mosi}, {spi_bus.miso}, {spi_bus.sclk}, {cs_pin}, 8000000, {detect}, {spi_bus.bus_name}}};",
             ""
         ]
 
         return "\n".join(lines)
 
-    # SDMMC1 pins supported by StorageBackend::SDFS_SDMMC (fixed in the library)
+    def _sdcard_detect(self) -> str:
+        """StorageConfig's detect_pin and detect_inverted."""
+        detect = self.bf_config.get_resources('SDCARD_DETECT')
+        if not detect:
+            return "NC_PIN, false"
+        pin = self.bf_config.convert_pin_format(detect[0].pin)
+        inverted = self.bf_config.settings.get('sdcard_detect_inverted') == '1'
+        return f"{pin}, {'true' if inverted else 'false'}"
+
+    # SDMMC1 pins supported by StorageBackend::BF_SDCARD_SDMMC (fixed in the library)
     SDMMC1_PINS = {'CK': 'PC12', 'CMD': 'PD2', 'D0': 'PC8',
                    'D1': 'PC9', 'D2': 'PC10', 'D3': 'PC11'}
 
@@ -185,8 +196,8 @@ class BoardConfigGenerator:
 
         lines = [
             "  // Storage: SD card on SDMMC1, 4-bit (CK PC12, CMD PD2, D0-D3 PC8-PC11)",
-            "  static constexpr StorageConfig storage{StorageBackend::SDFS_SDMMC, "
-            "NC_PIN, NC_PIN, NC_PIN, NC_PIN, 25000000};",
+            "  static constexpr StorageConfig storage{StorageBackend::BF_SDCARD_SDMMC, "
+            f"NC_PIN, NC_PIN, NC_PIN, NC_PIN, 25000000, {self._sdcard_detect()}}};",
             ""
         ]
 

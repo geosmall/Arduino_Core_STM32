@@ -342,8 +342,8 @@ class TestSdioStorage(unittest.TestCase):
 
     def test_sdmmc_storage_line(self):
         code = BoardConfigGenerator(self.bf_config, self.validator)._generate_storage()
-        self.assertIn("StorageBackend::SDFS_SDMMC", code)
-        self.assertIn("25000000", code)
+        self.assertIn("StorageBackend::BF_SDCARD_SDMMC", code)
+        self.assertIn("25000000, NC_PIN, false}", code)  # SDCARD_DETECT_PIN NONE
 
     def test_other_sdio_wiring_is_an_error(self):
         saved = self.bf_config.settings['sdio_use_4bit']
@@ -354,6 +354,21 @@ class TestSdioStorage(unittest.TestCase):
             self.bf_config.settings['sdio_use_4bit'] = saved
         self.assertIn("ERROR", code)
         self.assertNotIn("StorageConfig storage", code)
+
+
+class TestSpiSdStorage(unittest.TestCase):
+    """SD card on SPI with a card detect switch (NERO)."""
+
+    def test_storage_line(self):
+        bf_config = BetaflightConfig(
+            Path(__file__).parent.parent / "bf_configs/NERO")
+        pinmap = PeripheralPinMap(
+            Path(__file__).parents[3] / "variants/STM32F7xx/F722R(C-E)T_F730R8T_F732RET/PeripheralPins.c")
+        bf_config.resolve_timers(pinmap)
+        code = BoardConfigGenerator(
+            bf_config, ConfigValidator(bf_config, pinmap))._generate_storage()
+        self.assertIn("StorageBackend::BF_SDCARD, PC12, PC11, PC10, PA15, 8000000, "
+                      "PD2, true, SPI3}", code)
 
 
 if __name__ == '__main__':

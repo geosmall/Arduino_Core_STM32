@@ -14,5 +14,5 @@
 
 namespace BoardConfig {
   // Storage: SPI NOR flash on SPI3, wired as on the Revo
-  static constexpr StorageConfig storage{StorageBackend::LITTLEFS, PC12, PC11, PC10, PB3, 21000000, SPI3};
+  static constexpr StorageConfig storage{StorageBackend::LITTLEFS, PC12, PC11, PC10, PB3, 21000000, NC_PIN, false, SPI3};
 }

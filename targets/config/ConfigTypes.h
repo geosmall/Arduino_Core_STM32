@@ -11,8 +11,13 @@ enum class StorageBackend {
     NONE,      // No storage hardware attached
     LITTLEFS,  // SPI flash storage
     SDFS,      // SD card storage over SPI
-    SDFS_SDMMC // SD card storage on SDMMC1, 4-bit (fixed pins: CK PC12, CMD PD2,
+    SDFS_SDMMC, // SD card storage on SDMMC1, 4-bit (fixed pins: CK PC12, CMD PD2,
                // D0-D3 PC8-PC11; the config's pins are unused)
+    // SD card on Betaflight's driver and asyncfatfs (BF_SDCard library, bfSdCardInit()).
+    // Not for the Storage library: asyncfatfs keeps nearly all free space in its
+    // FREESPAC.E, so no second FAT stack may write to the card.
+    BF_SDCARD,      // over SPI; freq_hz is not used (Betaflight's clock, 25 MHz at most)
+    BF_SDCARD_SDMMC // on SDMMC1, 4-bit, pins as for SDFS_SDMMC
 };
 
 
@@ -111,6 +116,8 @@ namespace BoardConfig {
     Pin sclk_pin;
     Pin cs_pin;
     uint32_t freq_hz = 1000000;
+    Pin detect_pin = NC_PIN;       // Card detect switch (BF_SDCARD*); NC_PIN = card taken as present
+    bool detect_inverted = false;  // false: card in = pin high; true: card in = pin low
     SPI_TypeDef* instance = nullptr;
   };
 

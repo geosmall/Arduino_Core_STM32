@@ -23,6 +23,8 @@
  * long.
  *
  * SDMMC card: bfSdCardSdioInit() alone; no bus set-up.
+ *
+ * From a board's target header: bfSdCardInit(BoardConfig::storage) for either.
  */
 
 #pragma once
@@ -60,4 +62,14 @@ bool bfSdCardSdioInit(PinName detect, bool detectInverted);
 
 #ifdef __cplusplus
 }
+
+namespace BoardConfig { struct StorageConfig; }
+
+/* Start the SD card from a board's StorageConfig: BF_SDCARD sets up the SPI bus
+ * and the card (bfBusSpiInit(), bfSdCardSpiInit() at Betaflight's clock; the
+ * caller still runs spiInitBusDMA() after the last device on any bus),
+ * BF_SDCARD_SDMMC the card on SDMMC1. The card detect pin comes from the config.
+ * False for any other backend and where those calls refuse.
+ */
+bool bfSdCardInit(const BoardConfig::StorageConfig &config);
 #endif

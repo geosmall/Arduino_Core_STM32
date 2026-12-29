@@ -63,7 +63,10 @@ This eliminates circular dependencies by keeping configuration external to the c
 enum class StorageBackend {
     NONE,      // No storage hardware attached
     LITTLEFS,  // SPI flash storage
-    SDFS       // SD card storage
+    SDFS,            // SD card storage (FatFs) over SPI
+    SDFS_SDMMC,      // the same on SDMMC1
+    BF_SDCARD,       // SD card on Betaflight's driver and asyncfatfs, over SPI
+    BF_SDCARD_SDMMC  // the same on SDMMC1
 };
 
 namespace BoardConfig {
@@ -110,7 +113,9 @@ namespace BoardConfig {
     Pin sclk_pin;
     Pin cs_pin;
     uint32_t freq_hz = 1000000;
-    SPI_TypeDef* instance = nullptr;  // required for SDFS (SDBlock names the SPI block)
+    Pin detect_pin = NC_PIN;          // SD card detect switch (BF_SDCARD*)
+    bool detect_inverted = false;     // true: card in = pin low
+    SPI_TypeDef* instance = nullptr;  // required for SDFS and BF_SDCARD (SDBlock names the SPI block)
   };
 
   struct ADCConfig {
@@ -238,7 +243,7 @@ namespace BoardConfig {
 // NOXE V3 flight controller production configuration
 namespace BoardConfig {
   // Storage: High-speed SD card for data logging
-  static constexpr StorageConfig storage{StorageBackend::SDFS, PB15, PB14, PB13, PB12, 8000000, SPI2};
+  static constexpr StorageConfig storage{StorageBackend::SDFS, PB15, PB14, PB13, PB12, 8000000, NC_PIN, false, SPI2};
 
   // IMU: High-performance IMU for flight control
   static constexpr SPIConfig imu{PA7, PA6, PA5, PA4, 8000000, CS_Mode::SOFTWARE, SPI1};

@@ -15,7 +15,7 @@
 // Gyro: MPU9250
 namespace BoardConfig {
   // Storage: W25Q128FV SPI flash on SPI1
-  static constexpr StorageConfig storage{StorageBackend::LITTLEFS, PA7, PA6, PA5, PA4, 8000000, SPI1};
+  static constexpr StorageConfig storage{StorageBackend::LITTLEFS, PA7, PA6, PA5, PA4, 8000000, NC_PIN, false, SPI1};
 
   // IMU: MPU9250 on SPI2
   static constexpr SPIConfig imu_spi{PB15, PB14, PB13, PB12, 8000000, CS_Mode::SOFTWARE, SPI2};
