@@ -536,6 +536,8 @@ SD_Error_t SD_GetCardInfo(void)
     return ErrorState;
 }
 
+extern uint32_t sdmmc_cmd_timeout_us; // ARDUINO: the core's stm32yyxx_ll_sdmmc.c
+
 SD_Error_t SD_Init(void)
 {
     static bool sdInitAttempted = false;
@@ -548,6 +550,14 @@ SD_Error_t SD_Init(void)
     sdInitAttempted = true;
 
     result = SD_DoInit();
+
+    /* ARDUINO: the card is set up and answers within microseconds; from here a command whose
+     * end the SDMMC never reports holds the CPU, and with it the flight task, for this long
+     * (nominal, about twice that at 400 MHz) and not for the 20 ms the set-up's slow clock is
+     * given. With the card's clock cut, polls of 20 ms delayed the flight task 337 times in
+     * 3 s. Betaflight and INav leave ST's 5 s. CMD12, which waits for the card's busy, keeps its own.
+     */
+    sdmmc_cmd_timeout_us = 50;
 
     return result;
 }
