@@ -26,3 +26,30 @@ bool bfSdCardInit(const BoardConfig::StorageConfig &config)
         return false;
     }
 }
+
+#ifdef USE_USB_MSC
+bool bfMscStart(const BoardConfig::StorageConfig &config)
+{
+    // afatfs_init(), called in here, only sets asyncfatfs's state: without afatfs_poll()
+    // it does nothing to the card
+    if (!bfSdCardInit(config)) {
+        return false;
+    }
+    spiInitBusDMA();   // nothing to do for a card on SDMMC
+
+    const uint32_t startMs = millis();
+    while (!sdcard_poll()) {
+        if (!sdcard_isFunctional() || millis() - startMs > 5000) {
+            return false;
+        }
+    }
+
+    USBD_MSC_StorageType *storage = &USBD_MSC_MICRO_SD_SPI_fops;
+#ifdef USE_SDCARD_SDIO
+    if (config.backend_type == StorageBackend::BF_SDCARD_SDMMC) {
+        storage = &USBD_MSC_MICRO_SDIO_fops;
+    }
+#endif
+    return mscStart(storage) == 0;
+}
+#endif

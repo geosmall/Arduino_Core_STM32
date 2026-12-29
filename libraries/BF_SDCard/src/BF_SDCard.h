@@ -39,6 +39,7 @@ extern "C" {
 #include "drivers/sdcard.h"
 #include "io/asyncfatfs/asyncfatfs.h"
 #include "blackbox/blackbox_io.h"
+#include "drivers/usb_msc.h"
 
 /* Start the SD card on an SPI bus already set up with bfBusSpiInit(), with its
  * chip select pin and an optional card detect pin (NC: the card is taken as
@@ -74,4 +75,19 @@ namespace BoardConfig { struct StorageConfig; }
  * False for any other backend and where those calls refuse.
  */
 bool bfSdCardInit(const BoardConfig::StorageConfig &config);
+
+#ifdef USE_USB_MSC
+/* USB mass-storage mode: the board's SD card as a USB drive, in place of the serial
+ * port. systemResetToMsc() asks for it and restarts; then, first in setup():
+ *   if (mscCheckBootAndReset() && bfMscStart(BoardConfig::storage)) {
+ *     for (;;) mscTask();
+ *   }
+ * It starts the card, then the USB. The PC alone uses the card from here on: no
+ * asyncfatfs. mscTask() restarts the board out of the mode once the PC ejects the
+ * drive; any other reset or a power cycle leaves it too. The PC's requests are served
+ * in the USB interrupt, for as long as the card takes: nothing flies in this mode.
+ * False if no card starts; the serial port then runs as usual.
+ */
+bool bfMscStart(const BoardConfig::StorageConfig &config);
+#endif
 #endif
