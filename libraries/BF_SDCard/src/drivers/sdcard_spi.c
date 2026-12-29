@@ -104,7 +104,8 @@ static void sdcard_reset(void)
         return;
     }
 
-    if (sdcard.state >= SDCARD_STATE_READY) {
+    // ARDUINO: from CARD_INIT_IN_PROGRESS, not READY: the clock is raised there, see sdcardSpi_poll()
+    if (sdcard.state >= SDCARD_STATE_CARD_INIT_IN_PROGRESS) {
         spiSetClkDivisor(&sdcard.dev, spiCalculateDivider(SDCARD_MAX_SPI_INIT_CLK_HZ));
     }
 
@@ -710,6 +711,14 @@ static bool sdcardSpi_poll(void)
 
         case SDCARD_STATE_CARD_INIT_IN_PROGRESS:
             if (sdcard_checkInitDone()) {
+                /* ARDUINO: the operational clock (<25MHz, or the board's cap) from here, not only once the CID is
+                 * read. The initialization clock is needed until the card reports ready (SD Physical Layer
+                 * Specification 3.01, 4.3 and the ACMD41 clock rules). The OCR, CSD and CID below are read in this
+                 * one call, which holds the flight task up: a card that dropped out and came back in flight
+                 * delayed it by 1.5 ms (a 1.87 ms poll, measured on an F722) with all of it at 400 kHz.
+                 */
+                spiSetClkDivisor(&sdcard.dev, spiCalculateDivider(sdcardSpiMaxClockHz));
+
                 if (sdcard.version == 2) {
                     // Check for high capacity card
                     uint32_t ocr;
@@ -754,9 +763,7 @@ static bool sdcardSpi_poll(void)
                     goto doMore;
                 }
 
-                // Now we're done with init and we can switch to the full speed clock (<25MHz)
-
-                spiSetClkDivisor(&sdcard.dev, spiCalculateDivider(sdcardSpiMaxClockHz)); // ARDUINO: the board's cap
+                // ARDUINO: the full speed clock was set as soon as the card was ready
 
                 sdcard.multiWriteBlocksRemain = 0;
 
