@@ -58,6 +58,15 @@
 // Betaflight's STM32 platform.h:339-341: asyncfatfs's cache in DMA_DATA memory
 #define ENABLE_AFATFS_DMA_CACHE 1
 
+/*
+ * SPI flash, for BF_Flash (Betaflight common_pre.h and common_post.h: USE_FLASH_CHIP,
+ * USE_FLASHFS, USE_FLASH_SPI, USE_FLASH_M25P16). Only BF_Flash's files test these.
+ */
+#define USE_FLASH_CHIP
+#define USE_FLASH_SPI
+#define USE_FLASH_M25P16
+#define USE_FLASHFS
+
 /* The H7's SDMMC driver runs on HAL's SD module, which a variant switches on.
  * Betaflight target/STM32H743/target.h: ENABLE_SDIO_INIT, ENABLE_SDIO_PIN_CONFIG.
  */

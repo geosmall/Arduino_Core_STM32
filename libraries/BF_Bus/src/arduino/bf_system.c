@@ -44,6 +44,15 @@ void delayMicroseconds(timeUs_t us)
     } while ((int32_t)dwt_getCycles() - start < cycles);
 }
 
+/* Betaflight's micros() for interrupt and masked contexts. The core's micros() reads
+ * SysTick, whose interrupt at priority 0 no BASEPRI masks here. Its one caller
+ * (flash.c flashIsReadyOrFail()) runs in neither.
+ */
+timeUs_t microsISR(void)
+{
+    return micros();
+}
+
 /* Betaflight's failureMode() flashes the LEDs and resets: its drivers call it
  * when a device fails its set-up check (a gyro reading all 0xFF). Here the
  * mode is recorded for the library that called the driver to report

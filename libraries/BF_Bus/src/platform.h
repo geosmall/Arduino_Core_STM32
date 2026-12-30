@@ -234,6 +234,10 @@ static inline bool isDmaramUncached(const void *addr, uint32_t len)
 #define FAST_CODE_NOINLINE          NOINLINE
 #define FAST_IRQ_HANDLER
 
+// Betaflight common_post.h:112-118: no flash in memory-mapped mode
+#define MMFLASH_CODE
+#define MMFLASH_CODE_NOINLINE
+
 /*
  * NVIC priorities. Betaflight builds its priorities for priority group 2
  * (platform.h:856-860); this core runs priority group 4 (main.cpp premain:
