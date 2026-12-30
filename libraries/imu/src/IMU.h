@@ -174,9 +174,11 @@ public:
      * Configures ODR, FSR, AAF filters, and UI filters per imu_hal.md specification.
      * All presets use ±2000dps/±16g FSR. BALANCED is recommended default.
      * Output data rates (gyro/accel, Hz): ICM-426xx SAFE 1000/1000, SMOOTH
-     * 4000/1000, BALANCED 2000/200, ACRO 8000/1000; MPU-6000 1000/1000,
+     * 4000/1000, BALANCED 4000/4000, ACRO 8000/1000; MPU-6000 1000/1000,
      * 1000/1000, 4000/1000, 8000/1000; ICM-206xx and MPU-9250 1000/1000,
      * 1000/1000, 8000/1000, 8000/1000.
+     * BALANCED on the ICM-426xx resets the chip and runs Betaflight's set-up
+     * at 4 kHz: registers written through WriteReg_Ex() are lost.
      */
     Result ApplyPreset(Preset preset);
 

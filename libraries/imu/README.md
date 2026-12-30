@@ -80,7 +80,8 @@ The drivers set their own clocks, as in Betaflight:
 `Init(spi, BoardConfig::imu)` takes two values from the target:
 - `setup_freq_hz`: the detection clock. Only 0 or 1 MHz is accepted.
 - `max_freq_hz`: a cap for boards whose wiring can't carry the chip's clock,
-  applied to every transfer after the chip's set-up. 0 means no cap.
+  applied to every transfer after the chip's set-up. 0 means no cap. On an
+  ICM-426xx, applying BALANCED runs that set-up again, at the chip's clock.
 
 The three-argument `Init(spi, cs_pin, freq)` detects at 1 MHz with no cap and
 ignores `freq`.
@@ -95,18 +96,20 @@ are:
 |--------|-----------|----------|---------------------|--------|
 | SAFE | 1000/1000 | 1000/1000 | 1000/1000 | 3200/800 |
 | SMOOTH | 4000/1000 | 1000/1000 | 1000/1000 | 3200/800 |
-| BALANCED | 2000/200 | 4000/1000 | 8000/1000 | 3200/800 |
+| BALANCED | 4000/4000 | 4000/1000 | 8000/1000 | 3200/800 |
 | ACRO | 8000/1000 | 8000/1000 | 8000/1000 | 3200/800 |
 
-On the ICM-426xx the presets also set the anti-alias and UI filters. The
-gyro anti-alias values are the ICM-42688-P's; the ICM-42605 decodes them to a
-lower corner, so it keeps the gyro anti-alias filter Betaflight's set-up gives
-it (about 249 Hz) in every preset. On the
+On the ICM-426xx, BALANCED is Betaflight's set-up at INav's 4 kHz: a soft
+reset, then Betaflight's per-chip anti-alias filters on the gyro and the
+accelerometer (258 Hz; 249 Hz on the ICM-42605), with the UI filter order and
+the gyro notch filter at the chip's defaults. SAFE, SMOOTH and ACRO write our
+own anti-alias and UI filters, with the notch and the accelerometer's
+anti-alias filter off. Their gyro anti-alias values are the ICM-42688-P's; the
+ICM-42605 decodes them to a lower corner, so it keeps Betaflight's. On the
 BMI270 every preset keeps Betaflight's set-up (rates and filters) and sets
 only the ranges.
 `imu_presets.md` and `imu_hal.md` give the filter settings and the design
-behind them. BALANCED is the configuration the dRehmFlight tunes were flown
-with.
+behind them.
 
 ## Further API
 

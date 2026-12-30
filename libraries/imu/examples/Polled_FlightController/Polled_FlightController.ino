@@ -3,8 +3,8 @@
  *
  * Demonstrates polling-based IMU data acquisition using the preset API:
  * - Uses ApplyPreset(BALANCED) for validated 2kHz PID loop configuration
- * - ±2000 DPS, ±16G; output data rates per chip (ICM-426xx: gyro 2 kHz,
- *   accel 200 Hz), listed at IMU::ApplyPreset()
+ * - ±2000 DPS, ±16G; output data rates per chip (ICM-426xx: gyro and
+ *   accel 4 kHz), listed at IMU::ApplyPreset()
  * - ICM-426xx AAF/UI filters: imu_hal.md BALANCED preset
  *
  * WHEN TO USE POLLING vs INTERRUPTS:

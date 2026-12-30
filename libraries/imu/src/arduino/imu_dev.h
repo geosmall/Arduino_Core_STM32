@@ -44,6 +44,8 @@ const char *imuDevName(int handle);
 
 // preset: 0 SAFE, 1 SMOOTH, 2 BALANCED, 3 ACRO. Also sets both full-scale
 // ranges to their widest (2000 dps, 16 g). Gives the output data rates set.
+// BALANCED on an ICM-426xx resets the chip and runs Betaflight's set-up again,
+// at the driver's own clock whatever maxClockHz is.
 bool imuDevApplyPreset(int handle, uint8_t preset, uint16_t *gyroOdrHz, uint16_t *accOdrHz);
 
 // The output data rates preset sets, without writing it

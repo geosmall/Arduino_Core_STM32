@@ -39,7 +39,7 @@ Save its flash first and restore it after.
 
 A flight loop that runs at a fixed rate polls: `ReadIMU6()` once per loop,
 with the preset's gyro rate at or above the loop rate. BALANCED gives
-2 kHz / 200 Hz on the ICM-426xx for a 2 kHz loop. The data-ready interrupt
+4 kHz / 4 kHz on the ICM-426xx for a 2 kHz loop. The data-ready interrupt
 suits a loop that should run only when a new sample is there, and needs the
 chip's INT pin wired (`BoardConfig::imu.int_pin`).
 

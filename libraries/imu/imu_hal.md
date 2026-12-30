@@ -43,11 +43,13 @@ writeReg(BANK0, 0x4D, val);
 |--------|----------|-----------|---------------|----------------|----------|------------|
 | **SAFE** | 1 kHz | 1 kHz | 126 | 84 | 2nd | 1 |
 | **SMOOTH** | 4 kHz | 1 kHz | 213 | 126 | 2nd | 1 |
-| **BALANCED** | 2 kHz | 200 Hz | 258 | 170 | 1st | 15 |
+| **BALANCED** | 4 kHz | 4 kHz | 258 | 258 | chip default (2nd) | 15 |
 | **ACRO** | 8 kHz | 1 kHz | 303 | 170 | 1st | 15 |
 
-BALANCED's ICM-426xx rates are the ones the flown dRehmFlight tunes were made at
-(Air75, Pavo Pico II); changing them changes flight behaviour and calls for re-tuning.
+BALANCED on the ICM-426xx is Betaflight's set-up after a soft reset, at INav's 4 kHz:
+the anti-alias values are Betaflight's per chip (ICM-42605: 249 Hz), and the UI filter
+order and the gyro notch filter (on) keep the chip's defaults. Changing any of it
+changes flight behaviour and calls for re-tuning.
 
 **AAF register values:**
 
@@ -55,9 +57,9 @@ BALANCED's ICM-426xx rates are the ones the flown dRehmFlight tunes were made at
 |-------------|------|---------|----------|-------|
 | 84 | 3 | 0x0009 | 12 | SAFE accel |
 | 126 | 4 | 0x0010 | 12 | SAFE gyro, SMOOTH accel |
-| 170 | 4 | 0x0010 | 11 | BALANCED/ACRO accel |
+| 170 | 4 | 0x0010 | 11 | ACRO accel |
 | 213 | 5 | 0x0019 | 11 | SMOOTH gyro |
-| 258 | 6 | 0x0024 | 10 | BALANCED gyro |
+| 258 | 6 | 0x0024 | 10 | BALANCED gyro and accel |
 | 303 | 7 | 0x0031 | 10 | ACRO gyro |
 
 **Register locations:**
@@ -350,8 +352,8 @@ const ImuConfig IMU_PRESETS[] = {
   {FILTER_SMOOTH, IMU_ICM42688P, 4000, 1000, 2000, 16,
    {5,11,0x0019, 4,12,0x0010, 1,1, 2,2}, {0,0,0}},
 
-  {FILTER_BALANCED, IMU_ICM42688P, 2000, 200, 2000, 16,
-   {6,10,0x0024, 4,11,0x0010, 15,15, 1,1}, {0,0,0}},
+  {FILTER_BALANCED, IMU_ICM42688P, 4000, 4000, 2000, 16,
+   {6,10,0x0024, 6,10,0x0024, 15,15, 2,2}, {0,0,0}},
 
   {FILTER_ACRO, IMU_ICM42688P, 8000, 1000, 2000, 16,
    {7,10,0x0031, 4,11,0x0010, 15,15, 1,1}, {0,0,0}},

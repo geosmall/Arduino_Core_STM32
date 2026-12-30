@@ -12,9 +12,9 @@
  * polled: SPI DMA is off for the IMU.
  *
  * After Betaflight's set-up this glue applies the IMU library's preset and
- * full-scale ranges (imuDevApplyPreset(), imuDevSet*Fsr()), the register
- * values every flown tune was made at. Betaflight's set-up writes its own
- * rates, ranges and filters, which the preset then overwrites.
+ * full-scale ranges (imuDevApplyPreset(), imuDevSet*Fsr()). BALANCED on the
+ * ICM-426xx is Betaflight's set-up itself, at INav's 4 kHz; the other presets
+ * overwrite the rates and filters it wrote.
  */
 
 #include <string.h>
@@ -152,6 +152,8 @@ static bool isIcm426xx(const imuDev_t *d)
 #define ICM_AFSR_DISABLE        0x40
 #define ICM_INT_SOURCE0_RESET   0x10    // UI_FSYNC_INT1_EN: data ready not on INT1
 #define ICM_INT_SOURCE0_DRDY    0x08    // UI_DRDY_INT1_EN
+#define ICM_GYRO_NF_AAF_DIS     0x03    // GYRO_CONFIG_STATIC2: GYRO_AAF_DIS, GYRO_NF_DIS
+#define ICM_ACCEL_AAF_DIS       0x01    // ACCEL_CONFIG_STATIC2
 
 typedef struct icmPreset_s {
     uint16_t gyroOdrHz;
@@ -168,10 +170,20 @@ typedef struct icmPreset_s {
     uint8_t uiOrderAcc;
 } icmPreset_t;
 
+#define IMU_PRESET_BALANCED     2
+
+/* BALANCED's rates: Betaflight's driver divides its 8 kHz by the gyro's
+ * mpuDividerDrops + 1 and gives the accelerometer the gyro's rate. INav runs
+ * this family at 4 kHz, read once per 2 kHz PID loop.
+ */
+#define ICM_BALANCED_DIVIDER_DROPS 1
+#define ICM_BALANCED_ODR_HZ     4000
+
 static const icmPreset_t icmPresets[] = {
     {1000, 1000,  6, 10, 0x0024,  4, 11, 0x0010,  15, 15, 1, 1},  // SAFE
     {4000, 1000,  6, 10, 0x0024,  4, 11, 0x0010,  15, 15, 1, 1},  // SMOOTH
-    {2000,  200,  6, 10, 0x0024,  4, 11, 0x0010,  15, 15, 1, 1},  // BALANCED
+    // BALANCED: rates only, the filters are Betaflight's (icmApplyBalanced())
+    {.gyroOdrHz = ICM_BALANCED_ODR_HZ, .accOdrHz = ICM_BALANCED_ODR_HZ},
     {8000, 1000,  7, 10, 0x0031,  4, 11, 0x0010,  15, 15, 1, 1},  // ACRO
 };
 
@@ -224,8 +236,8 @@ static bool icmApplyPreset(imuDev_t *d, const icmPreset_t *p)
         regWrite(d, ICM_B1_GYRO_CONFIG_STATIC5, (uint8_t)((p->gyroAafBitshift << 4) | ((p->gyroAafDeltSqr >> 8) & 0x0F)));
     }
 
-    /* Bit 0 of ACCEL_CONFIG_STATIC2 is ACCEL_AAF_DIS: the flown configuration
-     * sets it, so the accel anti-alias filter is off.
+    /* Bit 0 of ACCEL_CONFIG_STATIC2 is ACCEL_AAF_DIS: these presets set it,
+     * so the accel anti-alias filter is off.
      */
     icmBank(d, 2);
     regWrite(d, ICM_B2_ACCEL_CONFIG_STATIC2, (uint8_t)((p->accAafDelt << 1) | 0x01));
@@ -258,6 +270,43 @@ static bool icmApplyPreset(imuDev_t *d, const icmPreset_t *p)
     ok = ok && (regRead(d, ICM_B1_GYRO_CONFIG_STATIC2) & 0x01);
     icmBank(d, 2);
     ok = ok && (regRead(d, ICM_B2_ACCEL_CONFIG_STATIC2) & 0x01);
+    icmBank(d, 0);
+    return ok;
+}
+
+/* BALANCED: a soft reset (Betaflight's detect), then Betaflight's set-up, so
+ * the chip ends as after power-on whichever preset was on it. The set-up
+ * writes the anti-alias filters per chip (gyro and accelerometer, about
+ * 258 Hz; ICM-42605 249 Hz), the low latency UI bandwidth, FS_SEL 0 and the
+ * rates. The UI filter order and the gyro notch filter keep their reset
+ * values, as in Betaflight and INav.
+ */
+static bool icmApplyBalanced(imuDev_t *d)
+{
+    gyroDev_t *gyro = &d->gyro;
+
+    // Data ready stays routed to INT1, or not, as the caller left it
+    icmBank(d, 0);
+    const uint8_t intSource0 = regRead(d, ICM_B0_INT_SOURCE0);
+
+    imuDevClock(d, d->regClockHz);
+    if (icm426xxSpiDetect(&gyro->dev) != gyro->mpuDetectionResult.sensor) {
+        imuDevClock(d, d->readClockHz);
+        return false;
+    }
+    gyro->mpuDividerDrops = ICM_BALANCED_DIVIDER_DROPS;
+    gyro->initFn(gyro);
+    regWrite(d, ICM_B0_INT_SOURCE0, intSource0);
+
+    // Read back the rates and ranges, and that no filter is bypassed
+    const uint8_t odr = icmOdrCode(ICM_BALANCED_ODR_HZ);
+    bool ok = regRead(d, ICM_B0_GYRO_CONFIG0) == odr &&
+              regRead(d, ICM_B0_ACCEL_CONFIG0) == odr &&
+              (regRead(d, ICM_B0_INTF_CONFIG1) & ICM_AFSR_MASK) == ICM_AFSR_DISABLE;
+    icmBank(d, 1);
+    ok = ok && !(regRead(d, ICM_B1_GYRO_CONFIG_STATIC2) & ICM_GYRO_NF_AAF_DIS);
+    icmBank(d, 2);
+    ok = ok && !(regRead(d, ICM_B2_ACCEL_CONFIG_STATIC2) & ICM_ACCEL_AAF_DIS);
     icmBank(d, 0);
     return ok;
 }
@@ -390,7 +439,7 @@ bool imuDevApplyPreset(int handle, uint8_t preset, uint16_t *gyroOdrHz, uint16_t
     if (isBmi270(d)) {
         ok = bmiApplyPreset(d);
     } else if (isIcm426xx(d)) {
-        ok = icmApplyPreset(d, &icmPresets[preset]);
+        ok = preset == IMU_PRESET_BALANCED ? icmApplyBalanced(d) : icmApplyPreset(d, &icmPresets[preset]);
     } else if (d->gyro.mpuDetectionResult.sensor == MPU_60x0_SPI) {
         ok = mpuApplyPreset(d, &mpu6000Presets[preset], false);
     } else {
