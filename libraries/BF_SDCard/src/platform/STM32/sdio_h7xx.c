@@ -41,6 +41,7 @@
 #include "drivers/nvic.h"
 #include "drivers/dma.h"
 #include "drivers/sdio.h"
+#include "drivers/time.h" // ARDUINO: delayMicroseconds()
 
 typedef struct SD_Handle_s
 {
@@ -536,6 +537,42 @@ SD_Error_t SD_GetCardInfo(void)
     return ErrorState;
 }
 
+/* ARDUINO: reset the SDMMC and leave it as the card's set-up did; the card is not touched. A
+ * command or transfer cut off by a break in the card's clock leaves the SDMMC unable to
+ * finish another one, and the driver then used up its failures on a card that was back:
+ * 200 ms without the clock lost the rest of the log. ArduPilot's ChibiOS driver resets the
+ * SDMMC when a command times out; Betaflight and INav do not.
+ */
+static void SD_ResetPeripheral(void)
+{
+    SDMMC_TypeDef *const instance = hsd1.Instance;
+    const uint32_t power = instance->POWER;
+    const uint32_t clkcr = instance->CLKCR;
+
+    HAL_NVIC_DisableIRQ(sdioHardware->irqn);
+
+    if (instance == SDMMC1) {
+        __HAL_RCC_SDMMC1_FORCE_RESET();
+        __HAL_RCC_SDMMC1_RELEASE_RESET();
+    } else if (instance == SDMMC2) {
+        __HAL_RCC_SDMMC2_FORCE_RESET();
+        __HAL_RCC_SDMMC2_RELEASE_RESET();
+    }
+
+    instance->POWER = power;
+    instance->CLKCR = clkcr;
+    delayMicroseconds(10); // 74 clocks before the next command, down to 7.4 MHz
+
+    hsd1.State = HAL_SD_STATE_READY;
+    hsd1.Context = SD_CONTEXT_NONE;
+    hsd1.ErrorCode = HAL_SD_ERROR_NONE;
+    SD_Handle.TXCplt = 0;
+    SD_Handle.RXCplt = 0;
+
+    HAL_NVIC_ClearPendingIRQ(sdioHardware->irqn);
+    HAL_NVIC_EnableIRQ(sdioHardware->irqn);
+}
+
 extern uint32_t sdmmc_cmd_timeout_us; // ARDUINO: the core's stm32yyxx_ll_sdmmc.c
 
 SD_Error_t SD_Init(void)
@@ -544,6 +581,13 @@ SD_Error_t SD_Init(void)
     static SD_Error_t result = SD_ERROR;
 
     if (sdInitAttempted) {
+        /* ARDUINO: called again by sdcard_reset(), after a failure. Reset the SDMMC only if it is stuck:
+         * a command timed out, or a transfer never ended. After a CRC error it is not, and the card is
+         * still busy: a reset then made the next command fail, and the write was not repeated.
+         */
+        if (result == SD_OK && (hsd1.State != HAL_SD_STATE_READY || (hsd1.ErrorCode & HAL_SD_ERROR_TIMEOUT))) {
+            SD_ResetPeripheral();
+        }
         return result;
     }
 
