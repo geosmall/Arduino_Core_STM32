@@ -34,9 +34,12 @@ Family branches via `#if defined(STM32xxxx)`. The branched parts:
 
 **`src/DShotOutput.{h,cpp}`** — user-facing class. Maintains up to
 4 `TimerGroup`s (motors that share a timer) and decides per-group
-whether to use per-channel DMA or DMAR burst. Defers DMA init to
-the first `Send()` call so that `dma_claim()` happens after every
-other consumer has had a chance to register their streams.
+whether to use per-channel DMA or DMAR burst. `Init()` claims the
+motors' DMA as its last step, once every motor is registered: call it
+before anything that takes free channels, such as BF_Bus's
+`spiInitBusDMA()`. Motors added with `AddMotor()` have theirs claimed
+by the first `Send()`. On the G4 and H7 a burst group takes the first
+free channel and ignores the channels named in `MotorConfig`.
 
 ## DMA completion strategy: cleanup-at-start-of-Send()
 
@@ -123,8 +126,7 @@ today but the infrastructure is mostly in place:
   and input-capture start.
 - `dma_claim()` / `dma_release()` already exist for stream
   reclaim during the output→input direction flip.
-- `DShotOutput::Release()` and the lazy `initAllDMA()` pattern
-  are compatible with reconfiguring a stream from output to
+- `DShotOutput::Release()` and `initAllDMA()` are compatible with reconfiguring a stream from output to
   input mid-loop.
 
 Remaining work: input-capture DMA setup, GPIO direction switching

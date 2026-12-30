@@ -72,13 +72,17 @@ mode).
 **G4 / H7 — DMAMUX scan.** The first unclaimed stream/channel
 across DMA1 then DMA2 is taken, and DMAMUX is configured to
 route that stream's request line to the desired peripheral via
-`LL_DMAMUX_SetPeriphRequest()`. Conflicts cannot happen unless
-all streams are exhausted.
+`LL_DMAMUX_SetPeriphRequest()`. A scan fails only when all streams
+are exhausted, but a consumer whose channel is fixed (a DShot motor
+with a channel named in `MotorConfig`) fails if a scan took it first.
 
-This library defers DMA init until the consumer's first transfer
-(rather than at construction time) so that all consumers have a
-chance to register before any allocation is committed. DShot
-implements this via lazy `initAllDMA()` from the first `Send()`.
+**Order: motors first, then SPI.** `DShotOutput::Init()` (and
+`MotorManager::Init()`) claims the motors' DMA before it returns, as
+Betaflight's `motorDevInit()` does; `spiInitBusDMA()` comes after it.
+A motor without its stream has no output, while an SPI bus without one
+runs polled. Motors added with `AddMotor()` are claimed at the first
+`Send()`, so there the first `Send()` must come before
+`spiInitBusDMA()`.
 
 ## The `dma.c` claim registry
 

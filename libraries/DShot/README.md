@@ -79,11 +79,16 @@ the lifecycle and what each group of calls is for.
   motor slots, pin/timer mismatch). Up to `MAX_MOTORS` (8) motors
   across up to `MAX_TIMER_GROUPS` (4) timers. The optional
   `dma_override` pre-fills the DMA stream for that motor;
-  otherwise the library auto-resolves at first `Send()`.
+  otherwise the library auto-resolves it. DMA is claimed at the
+  first `Send()`.
 - `template<typename T> bool Init(const T &motors, int count,
   DShot::Speed speed = DShot::DSHOT600)` — bulk register a
   `BoardConfig::Motor::motors[]`-style array. Calls `AddMotor()`
-  for each entry, passing through the DMA fields as overrides.
+  for each entry, passing through the DMA fields as overrides, then
+  claims the motors' DMA. Call it before anything that takes free DMA
+  channels, such as BF_Bus's `spiInitBusDMA()`. Returns false if a
+  motor cannot be added or a DMA channel is already taken; no motor
+  has output then.
 
 ### Throttle and Send
 
@@ -122,8 +127,9 @@ Defined commands are in `DShot::Command` (see `DShot_packet.h`):
   or destroyed cleanly. Useful for verification harnesses that
   rotate through configurations.
 - `IsInitFailed() const` — returns `true` if `initAllDMA()` (called
-  internally on first `Send()`) couldn't claim a stream. Surfaces
-  DMA conflicts that escaped compile-time review.
+  internally by `Init()`, or by the first `Send()` after
+  `AddMotor()`) couldn't claim a stream. `Send()` then does nothing
+  until `Release()`.
 - `GetNumMotors() const` — count of motors successfully registered.
 
 ### Speeds and protocol constants
@@ -184,7 +190,7 @@ placed there.
 - **`IsInitFailed()` returns true** — DMA stream conflict. Build
   with `core_debug()` enabled (e.g. RTT) to see which stream
   couldn't be claimed. Check that no other peripheral has
-  reserved the stream.
+  reserved the stream: `Init()` must run before `spiInitBusDMA()`.
 - **No output on a motor pin** — verify the (timer, pin, channel)
   triple is valid for your chip (check `PeripheralPins.c` for the
   variant). On F4/F7 some pins map to multiple timers; the library
