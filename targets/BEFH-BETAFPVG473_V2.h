@@ -21,7 +21,7 @@
 namespace BoardConfig {
   // Storage: SPI flash on SPI3, CS PC13 (FLASH_CS_PIN). The chip varies by
   // unit: the V2 archived in June reported JEDEC 0x852018 (Puya PY25Q128HA).
-  static constexpr StorageConfig storage{StorageBackend::LITTLEFS, PB5, PB4, PB3, PC13, 8000000, NC_PIN, false, SPI3};
+  static constexpr StorageConfig storage{StorageBackend::BF_FLASH, PB5, PB4, PB3, PC13, 8000000, NC_PIN, false, SPI3};
 
   // IMU on SPI1: CS PC14 (GYRO_1_CS_PIN), data ready PC15 (GYRO_1_EXTI_PIN).
   // Alignment: Betaflight's GYRO_1_ALIGN CW180_DEG is for the ICM-42688-P.

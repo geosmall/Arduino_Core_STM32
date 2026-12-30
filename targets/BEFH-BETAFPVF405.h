@@ -31,7 +31,7 @@
 namespace BoardConfig {
   // Storage: 16 MB SPI NOR flash on SPI2, part identified at run time by JEDEC id
   // (the micro tailsitter's unit reads Puya PY25Q128HA, 0x852018)
-  static constexpr StorageConfig storage{StorageBackend::LITTLEFS, PB15, PB14, PB13, PB12, 8000000, NC_PIN, false, SPI2};
+  static constexpr StorageConfig storage{StorageBackend::BF_FLASH, PB15, PB14, PB13, PB12, 8000000, NC_PIN, false, SPI2};
 
   // IMU on SPI1, chip identified at run time
   static constexpr SPIConfig imu_spi{PA7, PA6, PA5, PA4, 8000000, CS_Mode::SOFTWARE, SPI1};

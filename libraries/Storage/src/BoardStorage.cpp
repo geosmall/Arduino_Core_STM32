@@ -33,6 +33,12 @@ namespace BoardStorage {
             return false;
         }
 
+        // flashfs takes the whole chip for flight logs
+        if (config.backend_type == StorageBackend::BF_FLASH) {
+            lastError = "BF_FLASH chips are for the BF_Flash library, not Storage";
+            return false;
+        }
+
         // Store the backend type
         currentBackend = config.backend_type;
 

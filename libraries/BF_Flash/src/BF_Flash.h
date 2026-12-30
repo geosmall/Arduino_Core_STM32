@@ -15,7 +15,7 @@
  *
  * In flight, only flashfsWrite(data, len, false) and flashfsFlushAsync(): they never
  * wait for the chip. Check flashfsGetWriteBufferFreeSpace() first: a write longer than
- * the free space overwrites what is queued. flashfsWrite(..., true), flashfsFlushSync(),
+ * the free space overwrites what is queued (BF_Blackbox's calls do this). flashfsWrite(..., true), flashfsFlushSync(),
  * flashfsSeekAbs(), flashfsReadAbs(), the erase calls and flashfsInit() wait for the
  * chip, without a limit, as in Betaflight: on the ground only.
  */
@@ -43,4 +43,13 @@ bool bfFlashSpiInit(SPI_TypeDef *instance, PinName cs, uint32_t maxClockHz);
 
 #ifdef __cplusplus
 }
+
+namespace BoardConfig { struct StorageConfig; }
+
+/* Start the flash chip from a board's StorageConfig (BF_FLASH): its SPI bus, then
+ * bfFlashSpiInit() at the chip's clock; freq_hz is not used. The caller still runs
+ * spiInitBusDMA() after the last device on any bus. False for any other backend and
+ * where those calls refuse.
+ */
+bool bfFlashInit(const BoardConfig::StorageConfig &config);
 #endif

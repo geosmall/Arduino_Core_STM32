@@ -494,6 +494,16 @@ void flashfsSeekAbs(uint32_t offset)
     flashfsSetTailAddress(offset);
 }
 
+// ARDUINO: the first half of Betaflight's flashfsWriteByte(), for flashfsWrite() as well
+static void flashfsBufferByte(uint8_t byte)
+{
+    flashWriteBuffer[bufferHead++] = byte;
+
+    if (bufferHead >= FLASHFS_WRITE_BUFFER_SIZE) {
+        bufferHead = 0;
+    }
+}
+
 /**
  * Write the given byte asynchronously to the flash. If the buffer overflows, data is silently discarded.
  */
@@ -510,11 +520,7 @@ void flashfsWriteByte(uint8_t byte)
     }
 #endif
 
-    flashWriteBuffer[bufferHead++] = byte;
-
-    if (bufferHead >= FLASHFS_WRITE_BUFFER_SIZE) {
-        bufferHead = 0;
-    }
+    flashfsBufferByte(byte);
 
     if (flashfsTransmitBufferUsed() >= FLASHFS_WRITE_BUFFER_AUTO_FLUSH_LEN) {
         flashfsFlushAsync(false);
@@ -535,8 +541,15 @@ void flashfsWrite(const uint8_t *data, unsigned int len, bool sync)
     uint32_t totalBufSize;
 
     // Buffer up the data the user supplied instead of writing it right away
+    // ARDUINO: an asynchronous write buffers all of it, then tries one flush, below.
+    // Betaflight tries one at every byte past 64 buffered: with the chip busy, a status
+    // read over SPI each time, 125 of them for a 124-byte record
     for (unsigned int i = 0; i < len; i++) {
-        flashfsWriteByte(data[i]);
+        if (sync) {
+            flashfsWriteByte(data[i]);
+        } else {
+            flashfsBufferByte(data[i]);
+        }
     }
 
     /* An asynchronous write may still be outstanding, in which case bufferTail has not been

@@ -25,7 +25,7 @@
  * SDMMC card: bfSdCardSdioInit() alone; no bus set-up.
  *
  * From a board's target header: bfSdCardInit(BoardConfig::storage) for either.
- * Blackbox logs: Betaflight's device layer, blackbox/blackbox_io.h.
+ * Blackbox logs: the BF_Blackbox library.
  */
 
 #pragma once
@@ -38,7 +38,6 @@ extern "C" {
 
 #include "drivers/sdcard.h"
 #include "io/asyncfatfs/asyncfatfs.h"
-#include "blackbox/blackbox_io.h"
 #include "drivers/usb_msc.h"
 
 /* Start the SD card on an SPI bus already set up with bfBusSpiInit(), with its
