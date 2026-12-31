@@ -76,7 +76,12 @@ static BDMA_RAM uint8_t bdmaRxBuffer[SPI_BDMA_BUFFER_SIZE];
 #elif defined(STM32F7)
 #define IS_DTCM(p) (((uint32_t)p & 0xffff0000) == 0x20000000)
 #elif defined(STM32G4)
-#define IS_CCM(p) ((((uint32_t)p & 0xffff8000) == 0x10000000) || (((uint32_t)p & 0xffff8000) == 0x20018000))
+/* ARDUINO: only the CPU's address of the CCM SRAM. Betaflight refuses its second address as well,
+ * 0x20018000, which follows SRAM2 and is there for DMA: "aliased at 0x2001 8000 address to be
+ * accessed by all masters (CPU, DMA1, DMA2)" (DS12712 rev 5). A large sketch's buffers land there,
+ * and every transfer that used one was polled.
+ */
+#define IS_CCM(p) (((uint32_t)p & 0xffff8000) == 0x10000000)
 #elif defined(STM32F4)
 // ARDUINO: F4 branch, from Betaflight's F4 driver bus_spi_stdperiph.c:29-30
 // STM32F405 can't DMA to/from FASTRAM (CCM SRAM)
@@ -961,13 +966,13 @@ FAST_CODE void spiSequenceStart(const extDevice_t *dev)
 #elif defined(STM32G4)
         // Check if RX data can be DMAed
         if ((checkSegment->u.buffers.rxData) &&
-            // CCM can't be accessed by DMA1/2 on the G4
+            // CCM can't be accessed by DMA1/2 on the G4 (ARDUINO: at 0x10000000)
             IS_CCM(checkSegment->u.buffers.rxData)) {
             dmaSafe = false;
             break;
         }
         if ((checkSegment->u.buffers.txData) &&
-            // CCM can't be accessed by DMA1/2 on the G4
+            // CCM can't be accessed by DMA1/2 on the G4 (ARDUINO: at 0x10000000)
             IS_CCM(checkSegment->u.buffers.txData)) {
             dmaSafe = false;
             break;
