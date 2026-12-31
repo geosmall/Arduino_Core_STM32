@@ -520,8 +520,26 @@ bool flashHasFailed(void)
 
 uint32_t flashGetClockHz(void)
 {
+    if (!flashDevice.geometry.totalSize) {
+        return 0;
+    }
+
     // The chip driver sets it with its first read, which flashfsInit() makes
-    return flashDevice.geometry.totalSize ? spiCalculateClock(flashDevice.io.handle.dev->busType_u.spi.speed) : 0;
+    uint32_t clockHz = spiCalculateClock(flashDevice.io.handle.dev->busType_u.spi.speed);
+
+#if defined(STM32F4) || defined(STM32F7)
+    // SPI2 and SPI3 are on the slower APB1, whose clock spiCalculateClock() does not know:
+    // half of it is their fastest
+    const spiResource_t *instance = flashDevice.io.handle.dev->bus->busType_u.spi.instance;
+    if (instance == (const spiResource_t *)SPI2 || instance == (const spiResource_t *)SPI3) {
+        const uint32_t fastest = HAL_RCC_GetPCLK1Freq() / 2;
+        if (clockHz > fastest) {
+            clockHz = fastest;
+        }
+    }
+#endif
+
+    return clockHz;
 }
 
 MMFLASH_CODE static void flashExternalWriteFailed(void)
