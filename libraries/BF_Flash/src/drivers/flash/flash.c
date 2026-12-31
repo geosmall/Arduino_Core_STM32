@@ -508,9 +508,20 @@ MMFLASH_CODE bool flashWaitForReady(void)
     return !flashDevice.failed;
 }
 
+bool flashIsKnownReady(void)
+{
+    return !flashDevice.couldBeBusy && flashIsReady();
+}
+
 bool flashHasFailed(void)
 {
     return flashDevice.failed;
+}
+
+uint32_t flashGetClockHz(void)
+{
+    // The chip driver sets it with its first read, which flashfsInit() makes
+    return flashDevice.geometry.totalSize ? spiCalculateClock(flashDevice.io.handle.dev->busType_u.spi.speed) : 0;
 }
 
 MMFLASH_CODE static void flashExternalWriteFailed(void)

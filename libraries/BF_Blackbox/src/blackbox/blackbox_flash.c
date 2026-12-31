@@ -76,7 +76,17 @@ static void blackboxFlashFlush(void)
      * This is our only output device which requires us to call flush() in order for it to write anything. The other
      * devices will progressively write in the background without Blackbox calling anything.
      */
-    flashfsFlushAsync(false);
+
+    // One transfer an iteration: the chip's status, or once it is known to be ready the write.
+    // Both in one took up to 35 us of a frame on a 168 MHz G4
+    if (flashfsGetWriteBufferSize() - flashfsGetWriteBufferFreeSpace() < FLASHFS_WRITE_BUFFER_AUTO_FLUSH_LEN) {
+        return;
+    }
+    if (flashIsKnownReady()) {
+        flashfsFlushAsync(false);
+    } else {
+        flashIsReady();
+    }
 }
 
 static bool blackboxFlashFlushForce(void)

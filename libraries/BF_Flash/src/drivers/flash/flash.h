@@ -67,7 +67,9 @@ bool flashInit(const flashConfig_t *flashConfig);
 bool flashIsReady(void);
 bool flashIsReadyOrFail(void);
 bool flashWaitForReady(void);
+bool flashIsKnownReady(void); // ARDUINO: ready, by what is known without asking the chip
 bool flashHasFailed(void); // ARDUINO: the last erase or wait ran out of time
+uint32_t flashGetClockHz(void); // ARDUINO: the SPI clock of writes, 0 with no chip
 void flashEraseSector(uint32_t address);
 void flashEraseCompletely(void);
 void flashPageProgramBegin(uint32_t address, void (*callback)(uintptr_t arg));

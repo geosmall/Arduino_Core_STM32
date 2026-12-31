@@ -518,16 +518,6 @@ void flashfsSeekAbs(uint32_t offset)
     flashfsSetTailAddress(offset);
 }
 
-// ARDUINO: the first half of Betaflight's flashfsWriteByte(), for flashfsWrite() as well
-static void flashfsBufferByte(uint8_t byte)
-{
-    flashWriteBuffer[bufferHead++] = byte;
-
-    if (bufferHead >= FLASHFS_WRITE_BUFFER_SIZE) {
-        bufferHead = 0;
-    }
-}
-
 /**
  * Write the given byte asynchronously to the flash. If the buffer overflows, data is silently discarded.
  */
@@ -544,10 +534,35 @@ void flashfsWriteByte(uint8_t byte)
     }
 #endif
 
-    flashfsBufferByte(byte);
+    flashWriteBuffer[bufferHead++] = byte;
+
+    if (bufferHead >= FLASHFS_WRITE_BUFFER_SIZE) {
+        bufferHead = 0;
+    }
 
     if (flashfsTransmitBufferUsed() >= FLASHFS_WRITE_BUFFER_AUTO_FLUSH_LEN) {
         flashfsFlushAsync(false);
+    }
+}
+
+/* ARDUINO: memcpy() by words. The core's C library (newlib-nano) copies byte by byte, 6.6 us
+ * for a 124-byte record on a 168 MHz G4. The attribute keeps the compiler from turning the loop
+ * back into a memcpy() call.
+ */
+static void __attribute__((optimize("no-tree-loop-distribute-patterns"))) flashfsCopy(uint8_t *to, const uint8_t *from, unsigned int len)
+{
+    for (; len && ((uintptr_t)to & 3); len--) {
+        *to++ = *from++;
+    }
+
+    for (; len >= 4; len -= 4, to += 4, from += 4) {
+        uint32_t word;
+        memcpy(&word, from, sizeof(word)); // one load, aligned or not
+        *(uint32_t *)__builtin_assume_aligned(to, 4) = word;
+    }
+
+    while (len--) {
+        *to++ = *from++;
     }
 }
 
@@ -565,15 +580,28 @@ void flashfsWrite(const uint8_t *data, unsigned int len, bool sync)
     uint32_t totalBufSize;
 
     // Buffer up the data the user supplied instead of writing it right away
-    // ARDUINO: an asynchronous write buffers all of it, then tries one flush, below.
-    // Betaflight tries one at every byte past 64 buffered: with the chip busy, a status
-    // read over SPI each time, 125 of them for a 124-byte record
-    for (unsigned int i = 0; i < len; i++) {
-        if (sync) {
+    if (sync) {
+        for (unsigned int i = 0; i < len; i++) {
             flashfsWriteByte(data[i]);
-        } else {
-            flashfsBufferByte(data[i]);
         }
+    } else {
+        /* ARDUINO: an asynchronous write only queues the data, copied in one or two blocks;
+         * flashfsFlushAsync(), called every iteration, sends it. Betaflight goes byte by byte,
+         * about 30 us for a 124-byte record on a 168 MHz G4, tries a flush at every byte past
+         * 64 queued (with the chip busy, a status read over SPI each time) and once more at the
+         * end, so that an iteration can pay for two.
+         */
+        while (len) {
+            const unsigned int span = MIN(len, (unsigned int)(FLASHFS_WRITE_BUFFER_SIZE - bufferHead));
+            flashfsCopy(&flashWriteBuffer[bufferHead], data, span);
+            bufferHead += span;
+            if (bufferHead >= FLASHFS_WRITE_BUFFER_SIZE) {
+                bufferHead = 0;
+            }
+            data += span;
+            len -= span;
+        }
+        return;
     }
 
     /* An asynchronous write may still be outstanding, in which case bufferTail has not been
