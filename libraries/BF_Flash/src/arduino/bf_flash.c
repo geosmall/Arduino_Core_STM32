@@ -33,6 +33,10 @@ bool bfFlashSpiInit(SPI_TypeDef *instance, PinName cs, uint32_t maxClockHz)
     if (!flashInit(&config)) {
         return false;
     }
+    // The board may have restarted while the chip was programming or erasing
+    if (!flashWaitForReady()) {
+        return false;
+    }
     flashfsInit();
     return flashfsIsSupported();
 }

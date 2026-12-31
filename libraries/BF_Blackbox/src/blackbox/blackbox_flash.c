@@ -22,22 +22,29 @@
  * ARDUINO: the flash cases of Betaflight's blackbox_io.c (commit f97bdbcf5), on flashfs,
  * as one device of blackbox_io.c's table. Unlike Betaflight's:
  *  - a write goes in whole or is refused; flashfs overwrites its queue when it is full
- *  - ending a log also does blackboxDeviceClose()'s part, moving to the next 2 KiB
- *    boundary, once everything is written: the same calls then serve the SD card
- *  - "working" is whether there is a chip; Betaflight's flashfsIsReady() is false
- *    through every page program
+ *  - ending a log waits until everything is written, then does blackboxDeviceClose()'s
+ *    part, moving to the next 2 KiB boundary: the same calls then serve the SD card. After
+ *    200 ms, Betaflight's limit for it (blackbox.c), the chip is taken not to answer: the
+ *    log ends, and the next one cannot start until the rest has been written
+ *  - "working" is whether there is a chip and it answers; Betaflight's flashfsIsReady()
+ *    is false through every page program
  */
 
 #include "platform.h"
 
 #include "blackbox_io_impl.h"
 
+#include "drivers/flash/flash.h"
+#include "drivers/time.h"
 #include "io/flashfs.h"
 
 static struct {
     bool logOpen;
     bool full;         // a write did not fit before the end of the chip
     uint32_t position; // where the next write goes on the chip
+    bool ending;       // blackboxDeviceEndLog() is waiting for the last writes, since endMs
+    uint32_t endMs;
+    bool unfinished;   // the last log ended with writes still queued
 } blackboxFlash;
 
 static bool blackboxFlashWrite(const uint8_t *data, uint32_t length)
@@ -98,6 +105,15 @@ static bool blackboxFlashBeginLog(void)
         return false;
     }
 
+    // The chip answers again: the end of that log first
+    if (blackboxFlash.unfinished) {
+        if (!flashfsFlushAsync(true)) {
+            return false;
+        }
+        flashfsClose();
+        blackboxFlash.unfinished = false;
+    }
+
     blackboxFlash.position = flashfsGetOffset();
     blackboxFlash.logOpen = true;
 
@@ -110,11 +126,20 @@ static bool blackboxFlashEndLog(bool retainLog)
     (void)retainLog;
 
     if (blackboxFlash.logOpen) {
-        if (!flashfsFlushAsync(true)) {
+        if (!blackboxFlash.ending) {
+            blackboxFlash.ending = true;
+            blackboxFlash.endMs = millis();
+        }
+
+        if (flashfsFlushAsync(true)) {
+            flashfsClose();
+        } else if (millis() - blackboxFlash.endMs > 200) {
+            blackboxFlash.unfinished = true;
+        } else {
             return false;
         }
 
-        flashfsClose();
+        blackboxFlash.ending = false;
         blackboxFlash.logOpen = false;
     }
 
@@ -123,7 +148,7 @@ static bool blackboxFlashEndLog(bool retainLog)
 
 static bool blackboxFlashIsWorking(void)
 {
-    return flashfsIsSupported();
+    return flashfsIsSupported() && !flashHasFailed() && !blackboxFlash.unfinished;
 }
 
 // Betaflight numbers no logs on flash
@@ -141,6 +166,7 @@ static bool blackboxFlashEraseAll(void)
 
     flashfsEraseCompletely();
     blackboxFlash.full = false;
+    blackboxFlash.unfinished = false;
 
     return true;
 }

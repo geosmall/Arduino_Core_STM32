@@ -29,6 +29,7 @@
 #ifdef USE_FLASH_M25P16
 
 #include "common/maths.h" // ARDUINO: MIN()
+#include "common/utils.h" // ARDUINO: cmp32()
 
 #include "drivers/bus_spi.h"
 // ARDUINO: bus_quadspi.h dropped: only SPI is compiled in
@@ -59,6 +60,15 @@
 #define W25Q256_INSTRUCTION_ENTER_4BYTE_ADDRESS_MODE 0xB7
 
 #define M25P16_FAST_READ_DUMMY_CYCLES       8
+
+/* ARDUINO: time limits, which Betaflight's driver has not (its W25N and W25Q128FV drivers
+ * have). One set for every chip in the table, above the longest times of the two on our
+ * boards: W25Q128FV (datasheet rev L) 3 ms a page, 2 s a 64 KB sector, 200 s the chip;
+ * PY25Q128HA (V1.9) 2.4 ms, 1.2 s, 120 s. The page's limit includes its transfer.
+ */
+#define M25P16_TIMEOUT_PAGE_PROGRAM_MS      10
+#define M25P16_TIMEOUT_SECTOR_ERASE_MS      5000
+#define M25P16_TIMEOUT_CHIP_ERASE_16MB_MS   250000
 
 // SPI transaction segment indicies for m25p16_pageProgramContinue()
 enum {READ_STATUS, WRITE_ENABLE, PAGE_PROGRAM, DATA1, DATA2};
@@ -254,9 +264,26 @@ static bool m25p16_isReady(flashDevice_t *fdevice)
     return !fdevice->couldBeBusy;
 }
 
+// ARDUINO: as Betaflight's W25N driver (flash_w25n.c)
+static void m25p16_setTimeout(flashDevice_t *fdevice, uint32_t timeoutMillis)
+{
+    fdevice->timeoutAt = millis() + timeoutMillis;
+}
+
 static bool m25p16_waitForReady(flashDevice_t *fdevice)
 {
-    while (!m25p16_isReady(fdevice));
+    // ARDUINO: until timeoutAt, which whatever made the chip busy has set
+    if (!fdevice->timeoutAt) {
+        m25p16_setTimeout(fdevice, M25P16_TIMEOUT_PAGE_PROGRAM_MS);
+    }
+
+    while (!m25p16_isReady(fdevice)) {
+        if (cmp32(millis(), fdevice->timeoutAt) >= 0) {
+            return false;
+        }
+    }
+
+    fdevice->timeoutAt = 0;
 
     return true;
 }
@@ -296,6 +323,7 @@ bool m25p16_identify(flashDevice_t *fdevice, uint32_t jedecID)
     geometry->totalSize = geometry->sectorSize * geometry->sectors;
 
     fdevice->couldBeBusy = true; // Just for luck we'll assume the chip could be busy even though it isn't specced to be
+    m25p16_setTimeout(fdevice, M25P16_TIMEOUT_SECTOR_ERASE_MS); // ARDUINO
 
     if (fdevice->io.mode == FLASHIO_SPI) {
         fdevice->vTable = &m25p16_vTable;
@@ -421,15 +449,20 @@ static void m25p16_eraseSector(flashDevice_t *fdevice, uint32_t address)
             {.u.link = {NULL, NULL}, 0, true, NULL},
     };
 
-    // Ensure any prior DMA has completed before continuing
-    spiWait(fdevice->io.handle.dev);
+    // ARDUINO: wait here, with a time limit. The status segment below, with
+    // m25p16_callbackReady(), repeats for as long as the chip says it is busy
+    // (no erase then: flashEraseSector() waits next, and fails)
+    if (!m25p16_waitForReady(fdevice)) {
+        return;
+    }
 
     m25p16_setCommandAddress(&sectorErase[1], address, fdevice->isLargeFlash);
 
-    spiSequence(fdevice->io.handle.dev, segments);
+    spiSequence(fdevice->io.handle.dev, &segments[1]);
 
     // Block pending completion of SPI access, but the erase will be ongoing
     spiWait(fdevice->io.handle.dev);
+    m25p16_setTimeout(fdevice, M25P16_TIMEOUT_SECTOR_ERASE_MS); // ARDUINO
 }
 
 #ifdef USE_QUADSPI
@@ -458,10 +491,19 @@ static void m25p16_eraseCompletely(flashDevice_t *fdevice)
             {.u.link = {NULL, NULL}, 0, true, NULL},
     };
 
-    spiSequence(fdevice->io.handle.dev, segments);
+    // ARDUINO: wait here, with a time limit. The status segment below, with
+    // m25p16_callbackReady(), repeats for as long as the chip says it is busy
+    // (no erase then: flashIsReadyOrFail() fails)
+    if (!m25p16_waitForReady(fdevice)) {
+        return;
+    }
+
+    spiSequence(fdevice->io.handle.dev, &segments[1]);
 
     // Block pending completion of SPI access, but the erase will be ongoing
     spiWait(fdevice->io.handle.dev);
+    // ARDUINO
+    m25p16_setTimeout(fdevice, M25P16_TIMEOUT_CHIP_ERASE_16MB_MS * (1 + (fdevice->geometry.totalSize - 1) / (16 * 1024 * 1024)));
 }
 
 #ifdef USE_QUADSPI
@@ -499,8 +541,12 @@ static uint32_t m25p16_pageProgramContinue(flashDevice_t *fdevice, uint8_t const
             {.u.link = {NULL, NULL}, 0, true, NULL},
     };
 
-    // Ensure any prior DMA has completed before continuing
-    spiWait(fdevice->io.handle.dev);
+    // ARDUINO: wait here, with a time limit. The status segment below, with
+    // m25p16_callbackReady(), repeats for as long as the chip says it is busy
+    // (flashfs starts a page only with the chip ready: no wait then)
+    if (!m25p16_waitForReady(fdevice)) {
+        return 0;
+    }
 
     // Patch the pageProgram segment
     segments[PAGE_PROGRAM].len = fdevice->isLargeFlash ? 5 : 4;
@@ -536,6 +582,7 @@ static uint32_t m25p16_pageProgramContinue(flashDevice_t *fdevice, uint8_t const
         return 0;
     }
 
+    m25p16_setTimeout(fdevice, M25P16_TIMEOUT_PAGE_PROGRAM_MS); // ARDUINO
     spiSequence(fdevice->io.handle.dev, fdevice->couldBeBusy ? &segments[READ_STATUS] : &segments[WRITE_ENABLE]);
 
     if (fdevice->callback == NULL) {
@@ -648,8 +695,14 @@ static int m25p16_readBytes(flashDevice_t *fdevice, uint32_t address, uint8_t *b
     STATIC_DMA_DATA_AUTO uint8_t readyStatus[2];
     STATIC_DMA_DATA_AUTO uint8_t readBytes[5] = { M25P16_INSTRUCTION_READ_BYTES };
 
-    // Ensure any prior DMA has completed before continuing
-    spiWait(fdevice->io.handle.dev);
+    // ARDUINO: wait here, with a time limit. The status segment below, with
+    // m25p16_callbackReady(), repeats for as long as the chip says it is busy
+    // The status is asked for even if the chip should be idle: one that no longer answers
+    // reads as busy (the bus is pulled up), where its data would read as erased flash
+    fdevice->couldBeBusy = true;
+    if (!m25p16_waitForReady(fdevice)) {
+        return 0;
+    }
 
     busSegment_t segments[] = {
             {.u.buffers = {readStatus, readyStatus}, sizeof(readStatus), true, m25p16_callbackReady},

@@ -17,7 +17,9 @@
  * wait for the chip. Check flashfsGetWriteBufferFreeSpace() first: a write longer than
  * the free space overwrites what is queued (BF_Blackbox's calls do this). flashfsWrite(..., true), flashfsFlushSync(),
  * flashfsSeekAbs(), flashfsReadAbs(), the erase calls and flashfsInit() wait for the
- * chip, without a limit, as in Betaflight: on the ground only.
+ * chip: on the ground only. Each wait has a time limit (flash_m25p16.c); past it the call
+ * gives up, a read returns 0 bytes and flashHasFailed() is true until the chip is ready
+ * again.
  */
 
 #pragma once
@@ -35,14 +37,30 @@ extern "C" {
  * over the whole chip, writing after the last log on it. Once per start; blocks about
  * 50 ms. maxClockHz caps the SPI clock below the chip's limits, for a chip on a
  * jumper-wired breakout (a HIL rig); a board with the chip on its own PCB passes 0.
- * False if the bus is not set up, the pin has no IO record, or no chip in the table
- * answers (flashfsIsSupported() is then false too): make no other call here then,
+ * False if the bus is not set up, the pin has no IO record, no chip in the table answers,
+ * or the chip stays busy for 5 s (an erase cut by a restart) (flashfsIsSupported() is then false too): make no other call here then,
  * there is no driver behind them.
  */
 bool bfFlashSpiInit(SPI_TypeDef *instance, PinName cs, uint32_t maxClockHz);
 
 #ifdef __cplusplus
 }
+
+#include <Print.h>
+
+/* Send [start, start + len) of the chip to `out` as text lines with checks, for
+ * ci/flashlog_fetch.py --range; the format is FlashLog's (its header, DUMP):
+ *   B <start> <len>                    hex
+ *   D <address> <data> <CRC-16>        up to 32 bytes a line, CRC-16/CCITT-FALSE
+ *   E <len> <CRC-32>                   over all the data, IEEE
+ *   X <address>                        in place of the rest: the chip did not answer
+ * The logs lie from 0 to flashfsGetOffset(), each from a 2 KiB boundary, found by their
+ * headers. On the ground, with no log open. False, and nothing sent, for a range outside
+ * the chip, no chip or an erase under way; false after an X line, or when `out` takes
+ * nothing for BF_FLASH_DUMP_STALL_MS.
+ */
+#define BF_FLASH_DUMP_STALL_MS 50
+bool bfFlashDump(Print &out, uint32_t start, uint32_t len);
 
 namespace BoardConfig { struct StorageConfig; }
 

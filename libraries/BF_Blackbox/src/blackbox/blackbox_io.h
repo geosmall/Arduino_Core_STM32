@@ -78,8 +78,9 @@ bool isBlackboxDeviceFull(void);
 bool isBlackboxDeviceWorking(void);
 int32_t blackboxGetLogNumber(void);
 
-/* Erase every log on a flash chip; blackboxDevicePoll() until isBlackboxErased(). On the
- * ground: a whole chip takes tens of seconds. ARDUINO: false, and nothing erased, with a
+/* Erase every log on a flash chip; blackboxDevicePoll() until isBlackboxErased(), or until
+ * isBlackboxDeviceWorking() is false: the chip did not finish in time. On the ground: a
+ * whole chip takes tens of seconds. ARDUINO: false, and nothing erased, with a
  * log open or on an SD card.
  */
 bool blackboxEraseAll(void);

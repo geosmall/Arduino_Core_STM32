@@ -493,12 +493,24 @@ static bool flashDeviceInit(const flashConfig_t *flashConfig)
 
 MMFLASH_CODE bool flashIsReady(void)
 {
-    return flashDevice.vTable->isReady(&flashDevice);
+    // ARDUINO: a chip that is ready again has not failed
+    const bool ready = flashDevice.vTable->isReady(&flashDevice);
+    if (ready) {
+        flashDevice.failed = false;
+    }
+    return ready;
 }
 
 MMFLASH_CODE bool flashWaitForReady(void)
 {
-    return flashDevice.vTable->waitForReady(&flashDevice);
+    // ARDUINO: the result kept for flashHasFailed()
+    flashDevice.failed = !flashDevice.vTable->waitForReady(&flashDevice);
+    return !flashDevice.failed;
+}
+
+bool flashHasFailed(void)
+{
+    return flashDevice.failed;
 }
 
 MMFLASH_CODE static void flashExternalWriteFailed(void)
@@ -517,6 +529,7 @@ MMFLASH_CODE static void flashExternalWriteFailed(void)
     }
 #endif
 
+    flashDevice.failed = true; // ARDUINO: for flashHasFailed()
     failureMode(FAILURE_EXTERNAL_FLASH_WRITE_FAILED);
 }
 
@@ -524,10 +537,13 @@ MMFLASH_CODE bool flashIsReadyOrFail(void)
 {
     if (flashIsReady()) {
         flashDevice.timeoutAt = 0;
+        flashDevice.failed = false; // ARDUINO
         return true;
     }
 
-    if (flashDevice.timeoutAt && cmp32(microsISR() / 1000, flashDevice.timeoutAt) >= 0) {
+    // ARDUINO: millis(), which the chip drivers set timeoutAt from; microsISR() / 1000 falls
+    // behind it when the microseconds wrap, after 71 minutes
+    if (flashDevice.timeoutAt && cmp32(millis(), flashDevice.timeoutAt) >= 0) {
         flashExternalWriteFailed();
         return false;
     }
@@ -546,6 +562,7 @@ MMFLASH_CODE static bool flashWaitForReadyOrFail(void)
         return false;
     }
 
+    flashDevice.failed = false; // ARDUINO
     return true;
 }
 

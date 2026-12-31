@@ -67,6 +67,7 @@ bool flashInit(const flashConfig_t *flashConfig);
 bool flashIsReady(void);
 bool flashIsReadyOrFail(void);
 bool flashWaitForReady(void);
+bool flashHasFailed(void); // ARDUINO: the last erase or wait ran out of time
 void flashEraseSector(uint32_t address);
 void flashEraseCompletely(void);
 void flashPageProgramBegin(uint32_t address, void (*callback)(uintptr_t arg));

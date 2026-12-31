@@ -315,7 +315,10 @@ static uint32_t flashfsWriteBuffers(uint8_t const **buffers, uint32_t *bufferSiz
 
     // If sync is true, block until the FLASH device is ready, otherwise return 0 if the device isn't ready
     if (sync) {
-        while (!flashIsReady());
+        // ARDUINO: with the chip driver's time limit
+        if (!flashWaitForReady()) {
+            return 0;
+        }
     } else {
         if (!flashIsReady()) {
             return 0;
@@ -385,6 +388,22 @@ static bool flashfsNewData(void)
     return dataWritten;
 }
 
+/* ARDUINO: wait for an outstanding write's callback, for longer than any page takes to send.
+ * False if it does not come: the transfer was aborted (a DMA error).
+ */
+static bool flashfsWaitForNewData(void)
+{
+    const uint32_t startMs = millis();
+
+    while (!flashfsNewData()) {
+        if (millis() - startMs > 20) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 /**
  * Get the current offset of the file pointer within the volume.
  */
@@ -443,20 +462,25 @@ void flashfsFlushSync(void)
     uint32_t bufferSizes[2];
     int bufCount;
 
-    if (flashfsBufferIsEmpty()) {
-        return; // Nothing to flush
+    // ARDUINO: until the buffer is empty; Betaflight writes once, which stops at the end of a
+    // page and leaves the rest queued. Every wait has a time limit; what a chip that does
+    // not answer has not taken stays queued.
+    while (!flashfsBufferIsEmpty()) {
+        // Wait for any outstanding asynchronous write to be acknowledged before re-reading
+        // the buffer pointers, otherwise the same bytes would be presented to the device twice.
+        if (!flashfsWaitForNewData()) {
+            return;
+        }
+
+        bufCount = flashfsGetDirtyDataBuffers(buffers, bufferSizes);
+        if (bufCount && flashfsWriteBuffers(buffers, bufferSizes, bufCount, true) == 0) {
+            return;
+        }
     }
 
-    // Wait for any outstanding asynchronous write to be acknowledged before re-reading
-    // the buffer pointers, otherwise the same bytes would be presented to the device twice.
-    while (!flashfsNewData());
-
-    bufCount = flashfsGetDirtyDataBuffers(buffers, bufferSizes);
-    if (bufCount) {
-        flashfsWriteBuffers(buffers, bufferSizes, bufCount, true);
+    if (flashfsIsSupported()) {
+        flashWaitForReady();
     }
-
-    while (!flashIsReady());
 }
 
 /**
@@ -561,7 +585,10 @@ void flashfsWrite(const uint8_t *data, unsigned int len, bool sync)
      * stale. Bail out as flashfsFlushAsync() does, or wait for the callback if sync was asked.
      */
     if (sync) {
-        while (!flashfsNewData());
+        // ARDUINO: with a time limit
+        if (!flashfsWaitForNewData()) {
+            return;
+        }
     } else if (!flashfsNewData()) {
         return;
     }

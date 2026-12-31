@@ -88,7 +88,8 @@ typedef struct flashDevice_s {
     // for writes. This allows us to avoid polling for writable status
     // when it is definitely ready already.
     bool couldBeBusy;
-    uint32_t timeoutAt;
+    uint32_t timeoutAt; // ARDUINO: in millis()
+    bool failed;        // ARDUINO: the chip did not become ready in time
     uint32_t maxClockHz; // ARDUINO: the board's cap on the SPI clock, 0 for none
 
     //
