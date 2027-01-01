@@ -291,18 +291,19 @@ static bool ini_write_block_once(const uint8_t *data, uint32_t len,
  * progress, or flash did not program or read back as written. Returns true
  * for the last block only once the entry is committed.
  *
- * A whole entry in one block (a sketch's save) that fails in flash is
- * retried once after erasing the region: on families with flash ECC (G4,
- * H7) a word programmed with 0xFF reads erased but refuses a second program
- * until the next erase, so every later write there would fail. If the retry fails too, the previous settings are gone with the
+ * A first block that fails in flash is retried once after erasing the
+ * region: on families with flash ECC (G4, H7) a word programmed with 0xFF
+ * reads erased but refuses a second program until the next erase, so every
+ * later write there would fail. A later block is not retried, as the blocks
+ * before it are gone; what it leaves makes the next write erase the region.
+ * If the retry fails too, the previous settings are gone with the
  * erase and nothing new is stored. */
 bool board_flash_ini_write_block(const uint8_t *data, uint32_t len,
                                   uint32_t offset, uint32_t file_size,
                                   uint32_t block_no, uint32_t num_blocks) {
   ini_flash_fault = false;
   bool ok = ini_write_block_once(data, len, offset, file_size, block_no, num_blocks);
-  if (!ok && ini_flash_fault && block_no == 0 && num_blocks == 1 &&
-      offset == 0 && len == file_size) {
+  if (!ok && ini_flash_fault && block_no == 0 && offset == 0) {
     ini_erase_config();
     ini_flash_fault = false;
     ok = ini_write_block_once(data, len, offset, file_size, block_no, num_blocks);
