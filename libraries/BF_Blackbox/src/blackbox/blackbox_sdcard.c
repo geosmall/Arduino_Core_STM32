@@ -19,11 +19,10 @@
  */
 
 /*
- * ARDUINO: the SD card functions of Betaflight's blackbox_io.c (commit f97bdbcf5).
- * Its device switch, the serial, flash and virtual devices, and the header byte
- * budget (blackboxReplenishHeaderBudget(), blackboxDeviceReserveBufferSpace()) are
- * not carried. blackboxDeviceWrite() replaces blackboxWrite() and
- * blackboxWriteString(), which ignore bytes the filesystem did not take.
+ * ARDUINO: the SD card cases of Betaflight's blackbox_io.c (commit f97bdbcf5), on
+ * asyncfatfs, as one device of blackbox_io.c's table. blackboxSDCardWrite() replaces
+ * blackboxWrite() and blackboxWriteString(), which ignore bytes the filesystem did
+ * not take.
  */
 
 #include <stdint.h>
@@ -33,7 +32,7 @@
 
 #include "platform.h"
 
-#include "blackbox_io.h"
+#include "blackbox_io_impl.h"
 
 #include "common/maths.h"
 
@@ -87,7 +86,7 @@ static bool blackboxWriteTail(void)
  * write is not complete yet, or length is over BLACKBOX_MAX_WRITE_BYTES. So the log never holds part of a write with
  * another after it, and the result is what BlackboxBBL's frameKept() asks for.
  */
-bool blackboxDeviceWrite(const uint8_t *data, uint32_t length)
+static bool blackboxSDCardWrite(const uint8_t *data, uint32_t length)
 {
     if (!blackboxSDCard.logFile || length == 0 || length > BLACKBOX_MAX_WRITE_BYTES || !blackboxWriteTail()) {
         return false;
@@ -111,7 +110,7 @@ bool blackboxDeviceWrite(const uint8_t *data, uint32_t length)
  *
  * Intended to be called regularly for the blackbox device to perform housekeeping.
  */
-void blackboxDeviceFlush(void)
+static void blackboxSDCardFlush(void)
 {
     // ARDUINO: the SD card has nothing to do here in Betaflight
     blackboxWriteTail();
@@ -122,7 +121,7 @@ void blackboxDeviceFlush(void)
  *
  * Returns true if all data has been written to the device.
  */
-bool blackboxDeviceFlushForce(void)
+static bool blackboxSDCardFlushForce(void)
 {
     // ARDUINO: with no log open the tail is empty
     if (!blackboxWriteTail()) {
@@ -139,12 +138,12 @@ bool blackboxDeviceFlushForce(void)
 
 // Flush the blackbox device and only return true if sync is actually complete.
 // Primarily to ensure the async operations of SD card sector writes complete thus freeing the cache entries.
-bool blackboxDeviceFlushForceComplete(void)
+static bool blackboxSDCardFlushForceComplete(void)
 {
     if (blackboxTailLength == 0 && afatfs_sectorCacheInSync()) { // ARDUINO: the tail
         return true;
     } else {
-        blackboxDeviceFlushForce();
+        blackboxSDCardFlushForce();
         return false;
     }
 }
@@ -152,7 +151,7 @@ bool blackboxDeviceFlushForceComplete(void)
 /**
  * Attempt to open the logging device. Returns true if successful.
  */
-bool blackboxDeviceOpen(void)
+static bool blackboxSDCardOpen(void)
 {
     if (afatfs_getFilesystemState() == AFATFS_FILESYSTEM_STATE_FATAL || afatfs_getFilesystemState() == AFATFS_FILESYSTEM_STATE_UNKNOWN || afatfs_isFull()) {
         return false;
@@ -179,7 +178,7 @@ static void blackboxLogFileCreated(afatfsFilePtr_t file)
 {
     if (file) {
         blackboxSDCard.logFile = file;
-        blackboxTailLength = 0; // ARDUINO: see blackboxDeviceWrite()
+        blackboxTailLength = 0; // ARDUINO: see blackboxSDCardWrite()
 
         blackboxSDCard.largestLogFileNumber++;
 
@@ -276,14 +275,14 @@ static bool blackboxSDCardBeginLog(void)
     return false;
 }
 
-/**
- * Begin a new log (for devices which support separations between the logs of multiple flights).
- *
- * Keep calling until the function returns true (open is complete).
- */
-bool blackboxDeviceBeginLog(void)
+static bool blackboxSDCardIsFull(void)
 {
-    return blackboxSDCardBeginLog();
+    return afatfs_isFull();
+}
+
+static bool blackboxSDCardIsWorking(void)
+{
+    return sdcard_isInserted() && sdcard_isFunctional() && (afatfs_getFilesystemState() == AFATFS_FILESYSTEM_STATE_READY);
 }
 
 /**
@@ -293,10 +292,10 @@ bool blackboxDeviceBeginLog(void)
  *
  * Keep calling until this returns true
  */
-bool blackboxDeviceEndLog(bool retainLog)
+static bool blackboxSDCardEndLog(bool retainLog)
 {
     // ARDUINO: the tail goes first, unless it never can (card full or failed)
-    if (retainLog && !isBlackboxDeviceFull() && isBlackboxDeviceWorking() && !blackboxWriteTail()) {
+    if (retainLog && !blackboxSDCardIsFull() && blackboxSDCardIsWorking() && !blackboxWriteTail()) {
         return false;
     }
 
@@ -314,17 +313,27 @@ bool blackboxDeviceEndLog(bool retainLog)
     return false;
 }
 
-bool isBlackboxDeviceFull(void)
-{
-    return afatfs_isFull();
-}
-
-bool isBlackboxDeviceWorking(void)
-{
-    return sdcard_isInserted() && sdcard_isFunctional() && (afatfs_getFilesystemState() == AFATFS_FILESYSTEM_STATE_READY);
-}
-
-int32_t blackboxGetLogNumber(void)
+static int32_t blackboxSDCardGetLogNumber(void)
 {
     return blackboxSDCard.largestLogFileNumber;
 }
+
+static void blackboxSDCardPoll(void)
+{
+    afatfs_poll();
+}
+
+const blackboxDeviceVTable_t blackboxSDCardDevice = {
+    .poll = blackboxSDCardPoll,
+    .write = blackboxSDCardWrite,
+    .flush = blackboxSDCardFlush,
+    .flushForce = blackboxSDCardFlushForce,
+    .flushForceComplete = blackboxSDCardFlushForceComplete,
+    .open = blackboxSDCardOpen,
+    .beginLog = blackboxSDCardBeginLog,
+    .endLog = blackboxSDCardEndLog,
+    .isFull = blackboxSDCardIsFull,
+    .isWorking = blackboxSDCardIsWorking,
+    .getLogNumber = blackboxSDCardGetLogNumber,
+    // No eraseAll: a card is erased by formatting it
+};

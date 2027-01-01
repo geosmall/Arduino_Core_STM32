@@ -14,6 +14,8 @@
  * Order, as in Betaflight's init: bfBusSpiInit() for the bus, then for each
  * device spiSetBusInstance() and its chip select (IOGetByTag(bfBusIoTag()),
  * IOInit(), IOConfigGPIO(SPI_IO_CS_CFG), IOHi()), then spiInitBusDMA() once.
+ * With DShot motors, their Init() comes before spiInitBusDMA(): it takes the
+ * first free DMA channels, and a motor whose channel is gone has no output.
  */
 
 #pragma once

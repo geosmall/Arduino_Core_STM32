@@ -27,10 +27,12 @@ DShotOutput::DShotOutput()
     _groups[i].timer = nullptr;
     _groups[i].initialized = false;
     _groups[i].use_burst = false;
+    _groups[i].burst_claimed = false;
   }
   // Zero-init all motor structs
   for (int i = 0; i < DShot::MAX_MOTORS; i++) {
     _motors[i] = {};
+    _motor_claimed[i] = false;
   }
 }
 
@@ -135,7 +137,7 @@ int DShotOutput::AddMotor(TIM_TypeDef *timer, Pin pin, uint32_t channel,
   LL_TIM_OC_EnablePreload(timer, motor->ll_channel);
   ccEnable(timer, motor);
 
-  // DMA resolution and init deferred to initAllDMA() (called from Send/startTimers).
+  // DMA resolution and init deferred to initAllDMA() (called from Init or the first Send).
   // This allows detecting stream conflicts across all motors on a timer group
   // before choosing per-channel vs DMAR burst mode on F4/F7.
 
@@ -181,6 +183,34 @@ bool DShotOutput::shouldUseBurst(int g) const
 }
 
 bool DShotOutput::initAllDMA()
+{
+  if (!claimAndInitDMA()) {
+    releaseDMA();
+    return false;
+  }
+  _dma_initialized = true;
+  return true;
+}
+
+void DShotOutput::releaseDMA()
+{
+  for (int g = 0; g < _num_groups; g++) {
+    if (_groups[g].burst_claimed) {
+      DShot::cleanupPreviousBurstTransfer(&_groups[g].burst);
+      dma_release(_groups[g].burst.dma, _groups[g].burst.dma_stream);
+      _groups[g].burst_claimed = false;
+    }
+  }
+  for (int m = 0; m < _num_motors; m++) {
+    if (_motor_claimed[m]) {
+      DShot::cleanupPreviousTransfer(&_motors[m]);
+      dma_release(_motors[m].dma, _motors[m].dma_stream);
+      _motor_claimed[m] = false;
+    }
+  }
+}
+
+bool DShotOutput::claimAndInitDMA()
 {
   for (int g = 0; g < _num_groups; g++) {
     // --- Phase A: Resolve DMA for all motors in this group ---
@@ -229,6 +259,7 @@ bool DShotOutput::initAllDMA()
                    (unsigned long)_groups[g].burst.dma_stream);
         return false;
       }
+      _groups[g].burst_claimed = true;
       DShot::initDMABurst(&_groups[g].burst);
     } else {
       // Per-channel DMA (no conflicts on F4/F7, or single motor on G4/H7)
@@ -241,11 +272,11 @@ bool DShotOutput::initAllDMA()
                      _motors[m].channel_index + 1);
           return false;
         }
+        _motor_claimed[m] = true;
         DShot::initDMA(&_motors[m]);
       }
     }
   }
-  _dma_initialized = true;
   return true;
 }
 
@@ -274,16 +305,14 @@ void DShotOutput::Send()
     _timers_started = true;
   }
 
-  // Initialize DMA on first Send() — deferred from AddMotor() to allow
-  // stream conflict detection across all motors on each timer group.
-  // By this point, UART DMA listen (and other consumers) have already
-  // claimed their streams, so the allocator can see and avoid them.
-  if (!_dma_initialized) {
-    if (!initAllDMA()) {
-      _dma_init_failed = true;
-    }
-  }
+  // Motors added with AddMotor() and not Init(): initialize DMA on the first
+  // Send() — deferred from AddMotor() to allow stream conflict detection
+  // across all motors on each timer group. A failure is not retried.
   if (_dma_init_failed) return;
+  if (!_dma_initialized && !initAllDMA()) {
+    _dma_init_failed = true;
+    return;
+  }
 
   // --- Cleanup from previous transfer ---
   for (int g = 0; g < _num_groups; g++) {
@@ -378,25 +407,16 @@ void DShotOutput::Beep(uint8_t pattern)
 
 void DShotOutput::Release()
 {
-  if (!_dma_initialized) return;
+  if (!_dma_initialized) {
+    _dma_init_failed = false;  // a failed set-up holds no stream
+    return;
+  }
 
   // Wait for any in-flight DMA transfers to complete.
   while (!IsTransferComplete()) { }
 
   // Disable DMA hardware and release claimed streams
-  for (int g = 0; g < _num_groups; g++) {
-    if (_groups[g].use_burst) {
-      DShot::cleanupPreviousBurstTransfer(&_groups[g].burst);
-      dma_release(_groups[g].burst.dma, _groups[g].burst.dma_stream);
-    } else {
-      for (int m = 0; m < _num_motors; m++) {
-        if (_motors[m].timer == _groups[g].timer) {
-          DShot::cleanupPreviousTransfer(&_motors[m]);
-          dma_release(_motors[m].dma, _motors[m].dma_stream);
-        }
-      }
-    }
-  }
+  releaseDMA();
 
   _dma_initialized = false;
   _dma_init_failed = false;

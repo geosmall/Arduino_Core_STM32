@@ -17,7 +17,11 @@ enum class StorageBackend {
     // Not for the Storage library: asyncfatfs keeps nearly all free space in its
     // FREESPAC.E, so no second FAT stack may write to the card.
     BF_SDCARD,      // over SPI; freq_hz is not used (Betaflight's clock, 25 MHz at most)
-    BF_SDCARD_SDMMC // on SDMMC1, 4-bit, pins as for SDFS_SDMMC
+    BF_SDCARD_SDMMC, // on SDMMC1, 4-bit, pins as for SDFS_SDMMC
+    // SPI flash for flight logs on Betaflight's driver and flashfs (BF_Flash library,
+    // bfFlashInit()); freq_hz is not used (the chip's clock). Not for the Storage
+    // library: flashfs takes the whole chip.
+    BF_FLASH
 };
 
 

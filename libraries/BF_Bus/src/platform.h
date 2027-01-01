@@ -216,7 +216,7 @@ static inline bool isDmaramUncached(const void *addr, uint32_t len)
 #else // STM32F4, STM32G4
 
 /* Betaflight platform.h:454-459: no DMA_DATA section on the F4 or the G4. The
- * F4 has no cache; bus_spi_ll.c polls a buffer in CCM RAM, which DMA cannot
+ * F4 has no cache; bus_spi_ll.c polls a buffer in CCM RAM at 0x10000000, which DMA cannot
  * reach, on both.
  */
 #define DMA_DATA_ZERO_INIT
@@ -233,6 +233,10 @@ static inline bool isDmaramUncached(const void *addr, uint32_t len)
 #define FAST_CODE
 #define FAST_CODE_NOINLINE          NOINLINE
 #define FAST_IRQ_HANDLER
+
+// Betaflight common_post.h:112-118: no flash in memory-mapped mode
+#define MMFLASH_CODE
+#define MMFLASH_CODE_NOINLINE
 
 /*
  * NVIC priorities. Betaflight builds its priorities for priority group 2

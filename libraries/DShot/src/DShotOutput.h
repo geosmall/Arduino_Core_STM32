@@ -23,13 +23,19 @@ public:
                const DShot::DMAResource *dma_override = nullptr);
 
   // Initialize from a BoardConfig::Motor::motors array.
-  // Calls AddMotor() for each entry, then starts all timers.
+  // Calls AddMotor() for each entry, starts all timers, then claims the motors'
+  // DMA. Call it before anything that takes free DMA channels (BF_Bus's
+  // spiInitBusDMA()): a motor's channel may be fixed (F4/F7, or named in
+  // MotorConfig), an SPI bus runs polled if it finds none.
+  // False if a motor cannot be added, a DMA channel is already taken (no motor
+  // then has output, IsInitFailed() is true and no channel stays claimed), or
+  // DMA is already set up (Release() first).
   // If MotorConfig has DMA fields (dma != nullptr), passes them as overrides.
   template<typename MotorArray>
   bool Init(const MotorArray &motors, int count,
             DShot::Speed speed = DShot::DSHOT600)
   {
-    if (count > DShot::MAX_MOTORS) return false;
+    if (count > DShot::MAX_MOTORS || _dma_initialized) return false;
 
     for (int i = 0; i < count; i++) {
       const DShot::DMAResource *override = nullptr;
@@ -51,7 +57,8 @@ public:
     }
 
     startTimers();
-    return true;
+    _dma_init_failed = !initAllDMA();
+    return !_dma_init_failed;
   }
 
   // Set throttle for one motor (0-2047). Not sent until Send() is called.
@@ -79,13 +86,15 @@ public:
 
   // Release all DMA streams claimed by this instance.
   // Disables DMA hardware and unclaims streams so they can be reused.
+  // Also clears a failed DMA set-up, so the next Send() tries again.
   // The object can be reconfigured with AddMotor()/Init() after Release().
   void Release();
 
   // Check if all DMA transfers from the last Send() have completed
   bool IsTransferComplete() const;
 
-  // Check if DMA initialization failed (unresolvable stream conflict)
+  // Check if DMA initialization failed (unresolvable stream conflict).
+  // Send() does nothing from then on, until Release().
   bool IsInitFailed() const { return _dma_init_failed; }
 
   // Number of configured motors
@@ -98,6 +107,7 @@ private:
     TIM_TypeDef *timer;
     bool initialized;
     bool use_burst;            // true if DMAR burst mode
+    bool burst_claimed;        // this instance holds burst's DMA stream
     DShot::BurstGroup burst;   // burst DMA state (valid only if use_burst)
   };
 
@@ -106,6 +116,7 @@ private:
 
   DShot::MotorHW _motors[DShot::MAX_MOTORS];
   int _num_motors;
+  bool _motor_claimed[DShot::MAX_MOTORS];  // this instance holds the motor's DMA stream
   DShot::Speed _speed;
   bool _timers_started;
   bool _dma_initialized;
@@ -117,11 +128,16 @@ private:
   // Start all timer counters and enable outputs
   void startTimers();
 
-  // Initialize DMA for all motors (called once, after all motors registered).
+  // Initialize DMA for all motors, once all are registered: from Init(), or
+  // from the first Send() when motors were added with AddMotor().
   // Claims streams via dma_claim(), detects conflicts, auto-upgrades to
   // DMAR burst on F4/F7 when cross-group conflicts are found.
-  // Returns false on unresolvable conflict.
+  // Returns false on unresolvable conflict, with every stream it claimed released.
   bool initAllDMA();
+  bool claimAndInitDMA();
+
+  // Release every DMA stream this instance holds.
+  void releaseDMA();
 
   // Decide burst vs per-channel DMA for a timer group.
   // F4/F7: true when stream conflicts detected (cross-group or UART claim).
