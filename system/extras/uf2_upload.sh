@@ -173,27 +173,35 @@ fi
 
 echo "Uploading to $UF2_DRIVE..."
 
-# Copy UF2 to drive
-if ! cp "$UF2_FILE" "$UF2_DRIVE/"; then
-    echo "Error: Failed to copy UF2 file to drive"
-    exit 1
-fi
-
-# Sync to ensure write completes
+# Copy UF2 to drive. A sync error says nothing by itself: the board restarts as soon as it has the
+# last block, while the file system's own sectors may still be on their way.
+COPY_OK=1
+cp "$UF2_FILE" "$UF2_DRIVE/" || COPY_OK=0
 sync 2>/dev/null || true
 
-# Wait for bootloader to finish and reset
-echo "  Waiting for flash write to complete..."
+# The bootloader restarts into the application once it has received all of it, and the drive goes
+# away. If it could not store it, the drive stays.
+echo "  Waiting for the board to restart..."
 WAIT_COUNT=0
-while [ $WAIT_COUNT -lt 10 ]; do
+while [ -f "$UF2_DRIVE/INFO_UF2.TXT" ] && [ $WAIT_COUNT -lt 20 ]; do
     sleep 0.5
-    if [ ! -d "$UF2_DRIVE" ]; then
-        break
-    fi
     WAIT_COUNT=$((WAIT_COUNT + 1))
 done
 
+if [ -f "$UF2_DRIVE/INFO_UF2.TXT" ]; then
+    echo ""
+    echo "Error: upload failed. The board did not accept the image and is still in the UF2 bootloader."
+    echo "Unplug it, plug it in again and repeat the upload."
+    exit 1
+fi
+
+if [ $COPY_OK -eq 0 ]; then
+    echo ""
+    echo "Error: the copy failed and the drive is gone. The image may not be complete."
+    exit 1
+fi
+
 echo ""
-echo "Upload complete!"
+echo "Image sent, the board restarted."
 echo ""
 exit 0
